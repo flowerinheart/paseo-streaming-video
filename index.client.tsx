@@ -3,11 +3,12 @@ import type {
   PluginFilePanelProps,
 } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { ExternalLink, copyText } from "@getpaseo/plugin/client/ui";
+import { copyText } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { View, Text, Pressable } from "react-native";
 import { prepareVideo } from "./shared/video";
+import { openExternal } from "./client/web";
 function VideoPanel({ file, theme }: PluginFilePanelProps) {
   const prepare = useRpc(prepareVideo);
   const playback = useQuery({
@@ -26,7 +27,10 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
   const text = { color: theme.colors.foreground },
     button = {
       padding: 12,
-      backgroundColor: theme.colors.accent,
+      backgroundColor: "#15803d",
+      minHeight: 48,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
       borderRadius: 8,
       marginVertical: 8,
     };
@@ -46,7 +50,7 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
             disabled={playback.isFetching}
             onPress={() => void playback.refetch()}
           >
-            <Text style={{ color: theme.colors.accentForeground }}>
+            <Text style={{ color: "#ffffff", fontWeight: "600" }}>
               {playback.isFetching ? "正在重试…" : "重试"}
             </Text>
           </Pressable>
@@ -54,12 +58,20 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
       )}
       {playback.data && !playback.error && (
         <>
-          <ExternalLink
-            href={playback.data.url}
-            onError={() => setMessage("请复制链接，用浏览器打开")}
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel="在浏览器播放"
+            style={button}
+            onPress={() => {
+              openExternal(playback.data!.url).catch(() =>
+                setMessage("请复制链接，用浏览器打开"),
+              );
+            }}
           >
-            在浏览器播放
-          </ExternalLink>
+            <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+              在浏览器播放
+            </Text>
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             style={button}
@@ -69,7 +81,7 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
                 .catch(() => setMessage("复制失败"));
             }}
           >
-            <Text style={{ color: theme.colors.accentForeground }}>
+            <Text style={{ color: "#ffffff", fontWeight: "600" }}>
               复制播放链接
             </Text>
           </Pressable>
