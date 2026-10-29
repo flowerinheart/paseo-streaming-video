@@ -2,7 +2,7 @@
 
 已实现并安装到本机 Paseo 0.14.0-beta.2，旧 `video-panel` 已卸载。仓库仅在本地，没有上传 GitHub。
 
-在 Paseo 打开 MP4，选择 **流式视频 → 生成播放链接 → 在浏览器播放**。Android 使用系统浏览器，另有“复制播放链接”入口；不需要下载完整文件后再播放。已测试本机 Chrome，Android 实机入口和性能仍待验证。
+在 Paseo 打开 MP4，选择 **流式视频 → 在浏览器播放**。Android 使用系统浏览器，另有“复制播放链接”入口；不需要下载完整文件后再播放。已测试本机 Chrome，Android 实机入口和性能仍待验证。
 
 采用 **H.264/yuv420p + AAC MP4、faststart、HTTP Range、原生 HTML5 video**。媒体服务只监听本机回环地址；上海 Nginx 经独立、受限 SSH 反向隧道提供 HTTPS。媒体数据不通过 Paseo 聊天 WebSocket。尾部 moov 视频在本机生成缓存副本，不改动原视频，不改变编码。
 

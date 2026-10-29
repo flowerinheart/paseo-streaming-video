@@ -4,13 +4,24 @@ import type {
 } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, copyText } from "@getpaseo/plugin/client/ui";
-import { useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { View, Text, Pressable } from "react-native";
 import { prepareVideo } from "./shared/video";
 function VideoPanel({ file, theme }: PluginFilePanelProps) {
-  const prepare = useRpc(prepareVideo),
-    mutation = useMutation({ mutationFn: prepare });
+  const prepare = useRpc(prepareVideo);
+  const playback = useQuery({
+    queryKey: ["streaming-video", "playback-link", file.path],
+    queryFn: () => prepare({ path: file.path }),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    // Refresh before the server's five-minute grant lifetime expires.
+    refetchInterval: 4 * 60 * 1000,
+    refetchIntervalInBackground: false,
+  });
   const [message, setMessage] = useState("");
   const text = { color: theme.colors.foreground },
     button = {
@@ -23,24 +34,28 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
     <View style={{ padding: 16, gap: 12 }}>
       <Text style={text}>{file.name}</Text>
       <Text style={text}>在浏览器流式播放，可拖动进度。</Text>
-      <Pressable
-        accessibilityRole="button"
-        style={button}
-        disabled={mutation.isPending}
-        onPress={() => {
-          setMessage("");
-          mutation.mutate({ path: file.path });
-        }}
-      >
-        <Text style={{ color: theme.colors.accentForeground }}>
-          {mutation.isPending ? "正在准备…" : "生成播放链接"}
-        </Text>
-      </Pressable>
-      {mutation.error && <Text style={text}>{mutation.error.message}</Text>}
-      {mutation.data && (
+      {playback.isPending && (
+        <Text style={text}>正在准备浏览器播放…</Text>
+      )}
+      {playback.error && (
+        <>
+          <Text style={text}>{playback.error.message}</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={button}
+            disabled={playback.isFetching}
+            onPress={() => void playback.refetch()}
+          >
+            <Text style={{ color: theme.colors.accentForeground }}>
+              {playback.isFetching ? "正在重试…" : "重试"}
+            </Text>
+          </Pressable>
+        </>
+      )}
+      {playback.data && !playback.error && (
         <>
           <ExternalLink
-            href={mutation.data.url}
+            href={playback.data.url}
             onError={() => setMessage("请复制链接，用浏览器打开")}
           >
             在浏览器播放
@@ -49,7 +64,7 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
             accessibilityRole="button"
             style={button}
             onPress={() => {
-              copyText(mutation.data!.url)
+              copyText(playback.data!.url)
                 .then(() => setMessage("已复制链接"))
                 .catch(() => setMessage("复制失败"));
             }}
@@ -58,9 +73,6 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
               复制播放链接
             </Text>
           </Pressable>
-          <Text style={text}>
-            链接 5 分钟内首次打开有效。重新观看可再生成。
-          </Text>
         </>
       )}
       <Text style={text}>{message}</Text>
