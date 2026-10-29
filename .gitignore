@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.cache/
+reports/
+*.mp4
+*.mov
+*.webm
+*.m4v
+*.pem
+*.key
+*.log

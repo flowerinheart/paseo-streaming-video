@@ -1,0 +1,13 @@
+{
+  "name": "paseo-streaming-video",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Design and readiness tools for a small Paseo streaming video plugin",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "check": "node --check scripts/inspect-media.mjs && node --check scripts/probe-range.mjs",
+    "inspect": "node scripts/inspect-media.mjs",
+    "probe": "node scripts/probe-range.mjs"
+  }
+}
