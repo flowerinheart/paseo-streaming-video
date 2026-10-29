@@ -54,9 +54,21 @@ export class MediaService {
     this.queue = Promise.resolve();
     this.active = 0;
     this.streams = new Set();
+    this.diagnosticBytes = 0;
+  }
+  log(event, data) {
+    if (!this.config.diagnosticsPath) return;
+    const line = JSON.stringify({ ...data, time: new Date().toISOString(), event }) + "\n";
+    // Bounded temporary diagnostics; never record grants, cookies or source paths.
+    if (this.diagnosticBytes + line.length > 10 * 1024 ** 2) return;
+    this.diagnosticBytes += line.length;
+    fs.appendFile(this.config.diagnosticsPath, line, { mode: 0o600 }).catch(() => {});
   }
   async start() {
     if (!this.config.allowedRoots?.length) throw Error("请配置允许的视频目录");
+    if (this.config.diagnosticsPath) {
+      this.diagnosticBytes = (await fs.stat(this.config.diagnosticsPath).catch(() => ({size:0}))).size;
+    }
     this.roots = await Promise.all(
       this.config.allowedRoots.map((r) => fs.realpath(r)),
     );
@@ -192,6 +204,9 @@ export class MediaService {
         etag: `"${token()}"`,
       };
       this.assets.set(a.id, a);
+      this.log("asset", { asset: a.id, name: a.name, size: a.size, duration: a.duration,
+        bitrate: Math.round(a.size * 8 / a.duration), width: v.width, height: v.height,
+        fps: v.avg_frame_rate, codec: v.codec_name, profile: v.profile });
     }
     const grant = token();
     this.grants.set(grant, { id: a.id, expires: Date.now() + 300000 });
@@ -208,6 +223,14 @@ export class MediaService {
     s.setHeader("Cache-Control", "no-store");
     this.prune();
     const url = new URL(q.url, "http://localhost");
+    const requestId = crypto.randomUUID();
+    const started = performance.now();
+    s.on("close", () => this.log("http", {
+      request: requestId, route: url.pathname, method: q.method, status: s.statusCode,
+      ms: Math.round(performance.now() - started), completed: s.writableFinished,
+      range: String(q.headers.range || "").slice(0,100),
+      agent: String(q.headers["user-agent"] || "").slice(0,300),
+    }));
     if (
       q.method === "GET" &&
       /^\/video\/watch\/[A-Za-z0-9_-]+$/.test(url.pathname)
@@ -271,8 +294,8 @@ export class MediaService {
       });
       return;
     }
-    const m = /^\/video\/assets\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-    if (!m || !["GET", "HEAD"].includes(q.method)) {
+    const m = /^\/video\/assets\/([A-Za-z0-9_-]+)(\/events)?$/.exec(url.pathname);
+    if (!m || !(m[2] ? q.method === "POST" : ["GET", "HEAD"].includes(q.method))) {
       this.json(s, 404, { error: "未找到" });
       return;
     }
@@ -285,6 +308,29 @@ export class MediaService {
     if (!a || !cookies.some((k) => this.sessions.get(k)?.id === a.id)) {
       this.json(s, 403, { error: "播放授权失效，请重新申请链接" });
       return;
+    }
+    if (m[2]) {
+      let body = "";
+      for await (const chunk of q) {
+        body += chunk;
+        if (body.length > 4096) { this.json(s,413,{error:"请求过大"}); return; }
+      }
+      let data;
+      try { data = JSON.parse(body); } catch { this.json(s,400,{error:"无效请求"}); return; }
+      const key = cookies.find(k => this.sessions.get(k)?.id === a.id);
+      const session = this.sessions.get(key);
+      if (session.lastEvent && Date.now() - session.lastEvent < 500) {
+        this.json(s,429,{error:"诊断请求过快"}); return;
+      }
+      session.lastEvent = Date.now();
+      const safe = {};
+      if (Number.isFinite(data.time)) safe.position = data.time;
+      for (const field of ["duration","bufferedAhead","readyState","networkState","stalls","droppedFrames","totalFrames","elapsed","firstFrameMs","networkEstimateMbps","rtt"])
+        if (Number.isFinite(data[field])) safe[field]=data[field];
+      for (const field of ["kind","visibility","error","browser"])
+        if (typeof data[field] === "string") safe[field]=data[field].slice(0,300);
+      this.log("player", { asset: a.id, ...safe, agent: String(q.headers["user-agent"] || "").slice(0,300) });
+      s.writeHead(204);s.end();return;
     }
     let h;
     try {
@@ -342,10 +388,16 @@ export class MediaService {
       autoClose: true,
     });
     this.streams.add(stream);
+    let failure;
+    this.log("stream_start", {request:requestId,asset:a.id,start,end,active:this.active});
     try {
       await pipeline(stream, s);
-    } catch {
+    } catch (error) {
+      failure = error.code || error.name;
     } finally {
+      this.log("stream_end", { request: requestId, asset: a.id, start, end,
+        bytesRead: stream.bytesRead, ms: Math.round(performance.now()-started),
+        completed: s.writableFinished, failure: failure || null, active: this.active });
       stream.destroy();
       this.streams.delete(stream);
       this.active--;

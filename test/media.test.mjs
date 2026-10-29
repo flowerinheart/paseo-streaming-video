@@ -167,3 +167,11 @@ test("cancelled transfer closes file stream without reading whole file", async (
   assert.equal(service.active, 0);
   assert.equal(service.streams.size, 0);
 });
+test('diagnostics preserve wall clock and require the asset session',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'video-diag-')),log=path.join(dir,'events.jsonl');
+ const service=new MediaService({allowedRoots:[dir],cacheDir:path.join(dir,'cache'),port:0,publicBaseUrl:'http://127.0.0.1',diagnosticsPath:log});await service.start();t.after(async()=>{service.close();await fs.rm(dir,{recursive:true,force:true});});
+ service.assets.set('test',{id:'test'});service.sessions.set('session',{id:'test',expires:Date.now()+10000});const endpoint=`http://127.0.0.1:${service.server.address().port}/video/assets/test/events`;
+ assert.equal((await fetch(endpoint,{method:'POST',body:'{}'})).status,403);
+ const res=await fetch(endpoint,{method:'POST',headers:{cookie:'paseo_video=session'},body:JSON.stringify({time:4.5,kind:'waiting',bufferedAhead:0,readyState:2,grant:'never-log-this',path:'/never-log-this'})});assert.equal(res.status,204);
+ await new Promise(r=>setTimeout(r,30));const content=await fs.readFile(log,'utf8'),row=content.split('\n').filter(Boolean).map(JSON.parse).find(r=>r.event==='player');assert.ok(Number.isFinite(Date.parse(row.time)));assert.equal(row.position,4.5);assert.equal(row.bufferedAhead,0);assert.ok(!content.includes('never-log-this'));assert.ok(!content.includes('paseo_video=session'));
+});

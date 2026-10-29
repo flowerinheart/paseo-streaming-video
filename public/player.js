@@ -49,3 +49,32 @@ video.addEventListener("error", () => {
     status.textContent = e.message;
   }
 })();
+
+// Temporary, session-authorized diagnostics. Never transmit grants or full URLs.
+let diagnosticMedia = null, diagnosticTimer = null, lastDiagnostic = 0;
+function reportPlayback(kind) {
+  if (!diagnosticMedia || performance.now() - lastDiagnostic < 600) return;
+  lastDiagnostic = performance.now();
+  let bufferedAhead = 0;
+  for (let i=0; i<video.buffered.length; i++) {
+    if (video.buffered.start(i) <= video.currentTime && video.buffered.end(i) >= video.currentTime)
+      bufferedAhead = video.buffered.end(i) - video.currentTime;
+  }
+  const quality = video.getVideoPlaybackQuality?.();
+  const body = {
+    kind, time:video.currentTime, duration:video.duration, bufferedAhead,
+    readyState:video.readyState, networkState:video.networkState,
+    stalls:metrics.stalls, droppedFrames:quality?.droppedVideoFrames||0,
+    totalFrames:quality?.totalVideoFrames||0, elapsed:performance.now()-metrics.opened,
+    firstFrameMs:metrics.firstFrame && metrics.firstPlay ? metrics.firstFrame-metrics.firstPlay : undefined,
+    visibility:document.visibilityState, error:video.error?`${video.error.code}: ${video.error.message}`:"",
+    browser:navigator.userAgent, networkEstimateMbps:navigator.connection?.downlink, rtt:navigator.connection?.rtt,
+  };
+  fetch(diagnosticMedia+"/events", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),keepalive:true}).catch(()=>{});
+}
+video.addEventListener('loadedmetadata',()=>{
+ diagnosticMedia=video.getAttribute('src');reportPlayback('metadata');
+ clearInterval(diagnosticTimer);diagnosticTimer=setInterval(()=>{ if (!video.paused && !video.ended) reportPlayback('sample'); },5000);
+});
+for (const event of ['playing','waiting','stalled','pause','seeked','error']) video.addEventListener(event,()=>reportPlayback(event));
+window.addEventListener('pagehide',()=>{reportPlayback('pagehide');clearInterval(diagnosticTimer);});
