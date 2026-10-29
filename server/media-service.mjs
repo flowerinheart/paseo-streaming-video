@@ -1,0 +1,361 @@
+import http from "node:http";
+import { promises as fs, constants, createReadStream } from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { pipeline } from "node:stream/promises";
+import { HTML, JS } from "./player-assets.mjs";
+const run = promisify(execFile),
+  token = () => crypto.randomBytes(24).toString("base64url");
+const identity = (s) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+export function range(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header || "");
+  if (!m || (!m[1] && !m[2])) return null;
+  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])),
+    end = m[1] ? (m[2] ? Number(m[2]) : size - 1) : size - 1;
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start >= size ||
+    end < start ||
+    (!m[1] && Number(m[2]) === 0)
+  )
+    return false;
+  return { start, end: Math.min(end, size - 1) };
+}
+async function faststart(file) {
+  const h = await fs.open(file, "r");
+  try {
+    let pos = 0;
+    const size = (await h.stat()).size;
+    while (pos + 8 <= size) {
+      const b = Buffer.alloc(16);
+      await h.read(b, 0, Math.min(16, size - pos), pos);
+      let n = b.readUInt32BE(0);
+      const type = b.toString("ascii", 4, 8);
+      if (n === 1) n = Number(b.readBigUInt64BE(8));
+      if (type === "moov") return true;
+      if (type === "mdat") return false;
+      if (n < 8) break;
+      pos += n;
+    }
+    return false;
+  } finally {
+    await h.close();
+  }
+}
+export class MediaService {
+  constructor(config) {
+    this.config = config;
+    this.assets = new Map();
+    this.grants = new Map();
+    this.sessions = new Map();
+    this.queue = Promise.resolve();
+    this.active = 0;
+    this.streams = new Set();
+  }
+  async start() {
+    if (!this.config.allowedRoots?.length) throw Error("请配置允许的视频目录");
+    this.roots = await Promise.all(
+      this.config.allowedRoots.map((r) => fs.realpath(r)),
+    );
+    await fs.mkdir(this.config.cacheDir, { recursive: true, mode: 0o700 });
+    this.server = http.createServer((q, s) =>
+      this.request(q, s).catch(() => {
+        if (!s.headersSent) this.json(s, 500, { error: "媒体服务错误" });
+        else s.destroy();
+      }),
+    );
+    await new Promise((ok, no) => {
+      this.server.once("error", no);
+      this.server.listen(this.config.port ?? 9780, "127.0.0.1", ok);
+    });
+    return this;
+  }
+  json(s, status, data) {
+    s.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    s.end(JSON.stringify(data));
+  }
+  prune() {
+    const now = Date.now();
+    for (const map of [this.grants, this.sessions])
+      for (const [k, v] of map) if (v.expires < now) map.delete(k);
+  }
+  async prepare(input) {
+    const operation = this.queue.then(() => this.prepareOne(input));
+    this.queue = operation.catch(() => {});
+    return operation;
+  }
+  async prepareOne(input) {
+    this.prune();
+    if (this.grants.size >= 256 || this.sessions.size >= 256)
+      throw Error("播放链接数量已达上限，请稍后重试");
+    const file = await fs.realpath(input);
+    if (
+      !this.roots.some((r) => {
+        const p = path.relative(r, file);
+        return (
+          p !== ".." && !p.startsWith(`..${path.sep}`) && !path.isAbsolute(p)
+        );
+      })
+    )
+      throw Error("视频不在允许目录内");
+    if (path.extname(file).toLowerCase() !== ".mp4")
+      throw Error("目前仅支持 MP4");
+    const source = await fs.stat(file, { bigint: true });
+    if (!source.isFile()) throw Error("需要常规视频文件");
+    const snapshot = identity(source);
+    let a = [...this.assets.values()].find(
+      (a) => a.source === file && a.snapshot === snapshot,
+    );
+    if (!a) {
+      if (this.assets.size >= 64)
+        throw Error("媒体登记数量已达上限，请重新加载插件");
+      const { stdout } = await run(
+        "ffprobe",
+        ["-v", "error", "-show_streams", "-show_format", "-of", "json", file],
+        { maxBuffer: 1024 * 1024, timeout: 30000 },
+      );
+      const meta = JSON.parse(stdout),
+        v = meta.streams.find((s) => s.codec_type === "video"),
+        audio = meta.streams.filter((s) => s.codec_type === "audio");
+      if (
+        v?.codec_name !== "h264" ||
+        v.pix_fmt !== "yuv420p" ||
+        audio.some((s) => s.codec_name !== "aac")
+      )
+        throw Error("请使用 H.264 / yuv420p + AAC 的 MP4；当前视频需先转码");
+      let served = file;
+      if (!(await faststart(file))) {
+        const budget = this.config.cacheBudget || 2 * 1024 ** 3;
+        if (Number(source.size) > budget)
+          throw Error("视频超过缓存容量，请先转为 faststart MP4");
+        const key = crypto
+          .createHash("sha256")
+          .update(file + snapshot + "faststart-v1")
+          .digest("hex");
+        served = path.join(this.config.cacheDir, key + ".mp4");
+        try {
+          await fs.access(served);
+        } catch {
+          const entries = await fs.readdir(this.config.cacheDir);
+          let used = 0;
+          for (const e of entries)
+            used += (await fs.stat(path.join(this.config.cacheDir, e))).size;
+          if (used + Number(source.size) > budget)
+            throw Error("缓存空间不足，请清理未使用缓存后重试");
+          const temp = served + ".tmp.mp4";
+          try {
+            await run(
+              "ffmpeg",
+              [
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-i",
+                file,
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                temp,
+              ],
+              { timeout: 300000, maxBuffer: 1024 * 1024 },
+            );
+            await fs.rename(temp, served);
+          } finally {
+            await fs.rm(temp, { force: true });
+          }
+        }
+      }
+      if (identity(await fs.stat(file, { bigint: true })) !== snapshot)
+        throw Error("视频准备时发生变化，请重试");
+      const stat = await fs.stat(served, { bigint: true });
+      a = {
+        id: token(),
+        source: file,
+        snapshot,
+        file: served,
+        servedSnapshot: identity(stat),
+        size: Number(stat.size),
+        name: path.basename(file),
+        duration: Number(meta.format.duration),
+        etag: `"${token()}"`,
+      };
+      this.assets.set(a.id, a);
+    }
+    const grant = token();
+    this.grants.set(grant, { id: a.id, expires: Date.now() + 300000 });
+    return {
+      name: a.name,
+      url: `${this.config.publicBaseUrl}/video/watch/${a.id}#grant=${grant}`,
+      duration: a.duration,
+      size: a.size,
+    };
+  }
+  async request(q, s) {
+    s.setHeader("Referrer-Policy", "no-referrer");
+    s.setHeader("X-Content-Type-Options", "nosniff");
+    s.setHeader("Cache-Control", "no-store");
+    this.prune();
+    const url = new URL(q.url, "http://localhost");
+    if (
+      q.method === "GET" &&
+      /^\/video\/watch\/[A-Za-z0-9_-]+$/.test(url.pathname)
+    ) {
+      s.setHeader("Content-Type", "text/html; charset=utf-8");
+      s.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      );
+      s.end(HTML);
+      return;
+    }
+    if (q.method === "GET" && url.pathname === "/video/player.js") {
+      s.setHeader("Content-Type", "text/javascript");
+      s.end(JS);
+      return;
+    }
+    if (q.method === "POST" && url.pathname === "/video/session") {
+      if (
+        q.headers.origin &&
+        ![this.config.publicBaseUrl, this.config.localBaseUrl].includes(
+          q.headers.origin,
+        )
+      ) {
+        this.json(s, 403, { error: "来源不匹配" });
+        return;
+      }
+      let body = "";
+      for await (const chunk of q) {
+        body += chunk;
+        if (body.length > 4096) {
+          this.json(s, 413, { error: "请求过大" });
+          return;
+        }
+      }
+      let data;
+      try {
+        data = JSON.parse(body);
+      } catch {
+        this.json(s, 400, { error: "无效请求" });
+        return;
+      }
+      const g = this.grants.get(data.grant),
+        a = this.assets.get(data.id);
+      if (!g || g.id !== data.id || !a) {
+        this.json(s, 403, { error: "链接已过期或已使用，请重新申请播放链接" });
+        return;
+      }
+      this.grants.delete(data.grant);
+      const key = token();
+      this.sessions.set(key, { id: a.id, expires: Date.now() + 3600000 });
+      s.setHeader(
+        "Set-Cookie",
+        `paseo_video=${key}; HttpOnly; SameSite=Strict; Path=/video/assets/${a.id}; Max-Age=3600${(q.headers.origin || this.config.publicBaseUrl).startsWith("https:") ? "; Secure" : ""}`,
+      );
+      this.json(s, 200, {
+        name: a.name,
+        duration: a.duration,
+        size: a.size,
+        media: `/video/assets/${a.id}`,
+      });
+      return;
+    }
+    const m = /^\/video\/assets\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    if (!m || !["GET", "HEAD"].includes(q.method)) {
+      this.json(s, 404, { error: "未找到" });
+      return;
+    }
+    const a = this.assets.get(m[1]),
+      cookies = (q.headers.cookie || "")
+        .split(";")
+        .map((x) => x.trim())
+        .filter((x) => x.startsWith("paseo_video="))
+        .map((x) => x.slice(12));
+    if (!a || !cookies.some((k) => this.sessions.get(k)?.id === a.id)) {
+      this.json(s, 403, { error: "播放授权失效，请重新申请链接" });
+      return;
+    }
+    let h;
+    try {
+      if (
+        (await fs.realpath(a.source)) !== a.source ||
+        identity(await fs.stat(a.source, { bigint: true })) !== a.snapshot
+      )
+        throw Error("changed");
+      h = await fs.open(a.file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      if (identity(await h.stat({ bigint: true })) !== a.servedSnapshot)
+        throw Error("changed");
+    } catch {
+      await h?.close();
+      this.assets.delete(a.id);
+      this.json(s, 410, { error: "文件已改变或删除，请重新申请链接" });
+      return;
+    }
+    let r =
+      q.headers["if-range"] && q.headers["if-range"] !== a.etag
+        ? null
+        : range(q.headers.range, a.size);
+    const headers = {
+      "Content-Type": "video/mp4",
+      "Accept-Ranges": "bytes",
+      ETag: a.etag,
+      "Cache-Control": "private, no-store",
+    };
+    if (r === false) {
+      await h.close();
+      s.writeHead(416, { ...headers, "Content-Range": `bytes */${a.size}` });
+      s.end();
+      return;
+    }
+    if (q.method === "GET" && this.active >= 4) {
+      await h.close();
+      s.setHeader("Retry-After", "2");
+      this.json(s, 429, { error: "播放连接过多，请稍后重试" });
+      return;
+    }
+    const start = r?.start || 0,
+      end = r?.end ?? a.size - 1;
+    headers["Content-Length"] = end - start + 1;
+    if (r) headers["Content-Range"] = `bytes ${start}-${end}/${a.size}`;
+    s.writeHead(r ? 206 : 200, headers);
+    if (q.method === "HEAD") {
+      await h.close();
+      s.end();
+      return;
+    }
+    this.active++;
+    const stream = h.createReadStream({
+      start,
+      end,
+      highWaterMark: 65536,
+      autoClose: true,
+    });
+    this.streams.add(stream);
+    try {
+      await pipeline(stream, s);
+    } catch {
+    } finally {
+      stream.destroy();
+      this.streams.delete(stream);
+      this.active--;
+    }
+  }
+  close() {
+    for (const s of this.streams) s.destroy();
+    this.server?.closeAllConnections();
+    this.server?.close();
+    this.grants.clear();
+    this.sessions.clear();
+  }
+}

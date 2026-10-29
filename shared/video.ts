@@ -1,0 +1,12 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+export const prepareVideo = defineRpc({
+  name: "streaming-video.prepare",
+  input: z.object({ path: z.string().max(4096) }),
+  output: z.object({
+    name: z.string(),
+    url: z.string(),
+    duration: z.number(),
+    size: z.number(),
+  }),
+});

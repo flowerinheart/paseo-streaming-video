@@ -1,0 +1,169 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
+import { MediaService, range } from "../server/media-service.mjs";
+const run = promisify(execFile);
+test("single range semantics", () => {
+  assert.deepEqual(range("bytes=2-4", 10), { start: 2, end: 4 });
+  assert.deepEqual(range("bytes=-3", 10), { start: 7, end: 9 });
+  assert.deepEqual(range("bytes=5-", 10), { start: 5, end: 9 });
+  assert.equal(range("bytes=10-", 10), false);
+  assert.equal(range("bytes=0-1,3-4", 10), null);
+  assert.equal(range("bytes=-0", 10), false);
+});
+test("authenticated HTTP, exact ranges, remux and changed-source revocation", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stream-video-")),
+    file = path.join(dir, "test.mp4");
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=160x90:rate=15",
+    "-t",
+    "2",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    file,
+  ]);
+  const service = new MediaService({
+    allowedRoots: [dir],
+    cacheDir: path.join(dir, "cache"),
+    port: 0,
+    publicBaseUrl: "http://127.0.0.1",
+  });
+  await service.start();
+  const base = `http://127.0.0.1:${service.server.address().port}`;
+  service.config.publicBaseUrl = base;
+  t.after(async () => {
+    service.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const info = await service.prepare(file),
+    u = new URL(info.url),
+    id = u.pathname.split("/").pop(),
+    grant = new URLSearchParams(u.hash.slice(1)).get("grant");
+  assert.notEqual(service.assets.get(id).file, file);
+  let res = await fetch(base + `/video/assets/${id}`);
+  assert.equal(res.status, 403);
+  const authorize = () =>
+    fetch(base + "/video/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, grant }),
+    });
+  res = await authorize();
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get("set-cookie").split(";")[0];
+  assert.equal((await authorize()).status, 403);
+  const bytes = await fs.readFile(service.assets.get(id).file);
+  res = await fetch(base + `/video/assets/${id}`, {
+    headers: { cookie, Range: "bytes=10-29" },
+  });
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get("content-range"), `bytes 10-29/${bytes.length}`);
+  assert.deepEqual(
+    Buffer.from(await res.arrayBuffer()),
+    bytes.subarray(10, 30),
+  );
+  const etag = res.headers.get("etag");
+  res = await fetch(base + `/video/assets/${id}`, {
+    method: "HEAD",
+    headers: { cookie, Range: "bytes=-12" },
+  });
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get("content-length"), "12");
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+  res = await fetch(base + `/video/assets/${id}`, {
+    headers: { cookie, Range: `bytes=${bytes.length}-` },
+  });
+  assert.equal(res.status, 416);
+  res = await fetch(base + `/video/assets/${id}`, {
+    headers: { cookie, Range: "bytes=0-2", "If-Range": '"wrong"' },
+  });
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  res = await fetch(base + `/video/assets/${id}`, {
+    headers: { cookie, Range: "bytes=0-2", "If-Range": etag },
+  });
+  assert.equal(res.status, 206);
+  await res.arrayBuffer();
+  service.active = 4;
+  res = await fetch(base + `/video/assets/${id}`, { headers: { cookie } });
+  assert.equal(res.status, 429);
+  service.active = 0;
+  await assert.rejects(service.prepare("/etc/passwd"), /允许目录/);
+  const escape = path.join(dir, "escape.mp4");
+  await fs.symlink("/etc/passwd", escape);
+  await assert.rejects(service.prepare(escape), /允许目录/);
+  const again = await service.prepare(file);
+  assert.equal(new URL(again.url).pathname, u.pathname);
+  const expiredGrant = new URLSearchParams(
+    new URL(again.url).hash.slice(1),
+  ).get("grant");
+  service.grants.get(expiredGrant).expires = 0;
+  res = await fetch(base + "/video/session", {
+    method: "POST",
+    body: JSON.stringify({ id, grant: expiredGrant }),
+  });
+  assert.equal(res.status, 403);
+  await fs.appendFile(file, "changed");
+  res = await fetch(base + `/video/assets/${id}`, { headers: { cookie } });
+  assert.equal(res.status, 410);
+});
+test("cancelled transfer closes file stream without reading whole file", async (t) => {
+  const { default: http } = await import("node:http");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "video-cancel-")),
+    file = path.join(dir, "large.mp4");
+  const h = await fs.open(file, "w");
+  await h.truncate(64 * 1024 ** 2);
+  await h.close();
+  const stat = await fs.stat(file, { bigint: true }),
+    snapshot = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  const service = new MediaService({
+    allowedRoots: [dir],
+    cacheDir: path.join(dir, "cache"),
+    port: 0,
+    publicBaseUrl: "http://127.0.0.1",
+  });
+  await service.start();
+  t.after(async () => {
+    service.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  service.assets.set("test", {
+    id: "test",
+    source: file,
+    file,
+    snapshot,
+    servedSnapshot: snapshot,
+    size: Number(stat.size),
+    etag: '"test"',
+  });
+  service.sessions.set("session", { id: "test", expires: Date.now() + 10000 });
+  const response = await new Promise((ok, no) =>
+    http
+      .get(
+        `http://127.0.0.1:${service.server.address().port}/video/assets/test`,
+        { headers: { cookie: "paseo_video=session" } },
+        ok,
+      )
+      .on("error", no),
+  );
+  response.pause();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(service.active, 1);
+  const stream = [...service.streams][0];
+  assert.ok(stream.bytesRead < 8 * 1024 ** 2, `read ${stream.bytesRead} bytes`);
+  response.destroy();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(service.active, 0);
+  assert.equal(service.streams.size, 0);
+});

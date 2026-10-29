@@ -1,13 +1,37 @@
 {
   "name": "paseo-streaming-video",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Design and readiness tools for a small Paseo streaming video plugin",
-  "engines": { "node": ">=22" },
+  "description": "Progressive MP4 playback links for Paseo",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "check": "node --check scripts/inspect-media.mjs && node --check scripts/probe-range.mjs",
+    "check": "node scripts/embed-player.mjs && npm run typecheck && node --check server/media-service.mjs && node --check public/player.js",
     "inspect": "node scripts/inspect-media.mjs",
-    "probe": "node scripts/probe-range.mjs"
+    "probe": "node scripts/probe-range.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "public/"
+  ],
+  "devDependencies": {
+    "@getpaseo/plugin": "0.14.0",
+    "@tanstack/react-query": "5.90.11",
+    "@types/react": "~19.2.0",
+    "@types/node": "^22.0.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
   }
 }

@@ -1,6 +1,6 @@
 # 第一版设计
 
-范围：完成文件的点播；优先Android Chrome和桌面浏览器；Linux本机和现有上海CPU服务器。本文是实现契约，不表示服务已经运行。
+范围：完成文件的点播；优先Android Chrome和桌面浏览器；Linux本机和现有上海CPU服务器。实现和当前部署已完成；实际验证范围见 verification.md。
 
 ## 组件与数据路径
 
@@ -38,7 +38,7 @@ Paseo原有`/ws`中继和聊天不变。视频使用独立连接；独立隧道�
 
 | 入口 | 调用者 | 行为 |
 | --- | --- | --- |
-| `streamingVideo.prepare` 类型化RPC | 已连接且有权限的Paseo客户端 | 校验文件/根目录、准备asset；返回`preparing`或`ready`及播放链接。不能仅凭客户端传来的workspaceId相信文件权限 |
+| `streaming-video.prepare` 类型化RPC | 已连接且有权限的Paseo客户端 | 校验文件/根目录、准备asset；返回`preparing`或`ready`及播放链接。不能仅凭客户端传来的workspaceId相信文件权限 |
 | `GET /video/watch/<assetId>` | 浏览器 | 返回同源播放器壳；不包含本地路径或视频内容 |
 | `POST /video/session` | 播放器页面 | 用assetId和短期grant换取仅该asset的播放cookie；公网接口不接受本地路径 |
 | `GET /video/assets/<assetId>` | 浏览器视频标签 | 校验cookie及文件身份；返回200/206视频流 |
