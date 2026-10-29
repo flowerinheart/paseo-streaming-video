@@ -20,7 +20,7 @@
 
 ```text
 upstream prematurely closed connection while sending to client
-request: GET /video/assets/fLwksEkl56Yqk2LBRZHmtY5m-PkvzUeb
+request: GET /video/assets/<asset-id>
 ```
 
 当时未启用媒体 access log，没有该请求的 UA、实际传输字节、Range 和耗时。无法证明这是用户手机，也无法从单条错误确定卡顿由连接中断造成。Paseo 日志最后一次当时的插件加载完成为 **02:43:42.315**；不能把17秒后的错误直接等同为插件重载中断。
@@ -59,3 +59,7 @@ Node客户端完整流式接收测量分别为 **11.23、11.71、11.12 MB/s**。
 - 429/410/403或截断响应：对应并发上限/文件变化/授权/传输中断，须核对相同asset和请求时刻。
 
 需要真实Android这次请求后，才能形成用户要求的、带日志的根因结论。
+
+## 后续补充
+
+用户确认浏览器为手机 Chrome，并报告现已恢复流畅。04:31 两次 Android Chrome 请求的授权返回403，没有进入视频传输，不能据此解释先前卡顿。历史根因仍未确定。

@@ -99,10 +99,10 @@ test("authenticated HTTP, exact ranges, remux and changed-source revocation", as
   res = await fetch(base + `/video/assets/${id}`, { headers: { cookie } });
   assert.equal(res.status, 429);
   service.active = 0;
-  await assert.rejects(service.prepare("/etc/passwd"), /允许目录/);
+  await assert.rejects(service.prepare("/etc/passwd"), /allowed directories/);
   const escape = path.join(dir, "escape.mp4");
   await fs.symlink("/etc/passwd", escape);
-  await assert.rejects(service.prepare(escape), /允许目录/);
+  await assert.rejects(service.prepare(escape), /allowed directories/);
   const again = await service.prepare(file);
   assert.equal(new URL(again.url).pathname, u.pathname);
   const expiredGrant = new URLSearchParams(

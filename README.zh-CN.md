@@ -1,0 +1,111 @@
+# Paseo Streaming Video
+
+**Paseo 生态的流式视频加载插件。** 从远程开发机预览大尺寸 MP4：无需等待完整下载即可播放，拖动进度按需加载。
+
+[English](README.md) · [安装](#安装) · [原理](#原理) · [实测记录](docs/verification.md)
+
+## 大视频，快速响应
+
+**148 MB 视频 · 约 61 ms 首帧 · 跳到第 5 分钟约 171 ms 恢复画面**
+
+本机 Chrome 测试中，一个约 330 秒的 MP4，在仅缓冲 **前 4.7 秒**时已呈现首帧，无需等待 148 MB 完整下载。
+
+| 实测项目 | 结果 | 条件 |
+| --- | --- | --- |
+| 点击播放到呈现首帧 | **60.5 ms** | 本机 Chrome、已准备的 faststart MP4、静音自动化 |
+| 跳到未缓冲的第 300 秒并呈现画面 | **170.8 ms** | 同一 148 MB / 330 秒视频 |
+| 独立反向隧道 HTTPS 传输 | **9.72–11.46 MB/s** | 9.87 MB 样本完整传输三次，本机→上海→本机客户端 |
+
+首帧与拖动进度是单次测试；吞吐为三次实测，不是 Android P95 或所有网络的保证。之后同一路径诊断复测为 11.12–11.71 MB/s。见 [测试记录](docs/verification.md) 和 [诊断证据](docs/diagnosis-2026-10-30.md)。
+
+### 相比已有的视频播放插件
+
+[已有 video-panel](https://github.com/ortschun/paseo-video-panel/blob/main/OVERVIEW.md) 明确说明：**播放前先从 daemon 读取完整文件**。本插件用原生浏览器播放与 HTTP Range 消除这一步整文件等待。
+
+| | 已有 `video-panel` | 本插件 `streaming-video` |
+| --- | --- | --- |
+| 起播 | 等完整文件加载完 | 取得初始所需字节即可起播 |
+| 大文件传输 | 通过 Paseo 文件 API 整体读取 | 独立 HTTP 流式传输和背压 |
+| 拖动进度 | 使用已下载的完整文件 | HTTP Range 请求尚未缓冲的区间 |
+| Android | 其文档查看器路径不支持视频 | 在 Chrome / 外部浏览器播放授权视频流 |
+| 入口 | 文件内嵌查看器 | 自动准备的“在浏览器播放 / 复制播放链接”绿色按钮 |
+
+**加速来自“整文件加载”变为“按需加载”。** 尚未做同一设备、同一网络下与旧插件的首帧对照测试，所以不宣称实测“快 N 倍”。用户已确认使用手机 Chrome，并报告之前短暂卡顿后已恢复流畅；完整的 Android 仪表化性能测试仍待完成。
+
+## 安装
+
+需要支持插件的 Paseo 客户端与 daemon（已测 daemon **0.14.0-beta.2**）、Node.js **22+**，以及开发机上的 `ffmpeg` / `ffprobe`。媒体源站目前面向 Linux。
+
+```sh
+git clone https://github.com/flowerinheart/paseo-streaming-video.git
+cd paseo-streaming-video
+npm ci
+npm run check
+npm test
+```
+
+创建 `~/.paseo/streaming-video.json`，也可通过 `$PASEO_HOME` 指定目录：
+
+```json
+{
+  "port": 9780,
+  "publicBaseUrl": "https://video.example.com",
+  "localBaseUrl": "http://127.0.0.1:9780",
+  "allowedRoots": ["/absolute/path/to/video-outputs"],
+  "cacheDir": "/absolute/path/to/private-video-cache",
+  "cacheBudget": 2147483648
+}
+```
+
+允许的视频目录必须已存在。在自己的 HTTPS 主机上将 **`/video/`** 转发到本机回环源站，可使用独立 SSH 反向隧道。这是独立媒体通道，不是修改 Paseo 聊天中继。手机或远程浏览器使用前请参照 [中文部署说明](docs/deployment.md) 或 [English deployment](docs/deployment.en.md)。
+
+```sh
+paseo plugin install /absolute/path/to/paseo-streaming-video --json
+```
+
+在 Paseo 打开 MP4，选择 **流式视频 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
+
+## 中文与英文
+
+- 插件面板及准备错误跟随 Paseo 语言设置。
+- 浏览器播放器自动识别浏览器语言，并提供 **English / 中文** 切换；浏览器允许本地存储时会保存选择。
+- 其他语言回退到英文。界面和 README 同时维护中英文。
+
+## 原理
+
+```mermaid
+flowchart LR
+    P[Paseo 文件面板] -->|申请链接，仅元数据| O[本机插件源站]
+    P -->|打开授权链接| B[浏览器原生视频播放器]
+    B -->|HTTPS + HTTP Range| H[HTTPS 反向代理]
+    H -->|可选独立 SSH 隧道| O
+    O -->|有界文件流| F[原始 faststart MP4 或缓存副本]
+```
+
+**H.264 / yuv420p + AAC MP4 → faststart → HTTP Range → HTML5 video。** 不需要整文件 Blob、base64、HLS/DASH、GPU、数据库或播放器 SDK。尾部 moov 视频使用 `-c copy +faststart` 在本机重新封装，源视频不变，不转换编码。
+
+源站仅监听 **127.0.0.1**，只能登记管理员明确允许目录内的选定常规文件。URL fragment 中的短期单次 grant 换取限定到单个视频的 HttpOnly session cookie；HTTPS cookie 使用 Secure。公网没有任意路径登记接口，文件变更使后续请求失效。
+
+## 限制与排查
+
+- 首版支持已完成 MP4 点播。HEVC、10-bit 或不兼容音轨需要先转换；没有自动转码或多码率自适应。
+- 播放链接 **5 分钟内首次打开有效**，会话 **1 小时**。刷新已使用的链接或打开旧页面可能失败，请从 Paseo 重新打开文件面板；插件 reload 会使已有链接和会话失效。
+- 上限：**4** 个媒体并发、**64** 个登记视频、**256** 个有效 grant/session，默认 **2 GiB** 转封装缓存。缓存满时明确报错，不自动删除正在使用的文件。
+- 播放时不要修改原视频；已打开的文件不是不可变文件系统快照。
+- 可选有界诊断记录传输结果、缓冲及丢帧，见 [部署说明](docs/deployment.en.md#diagnostics)。凭据、视频素材及原始日志不进入 Git。
+- 手机卡顿需查看手机端 HTTP、缓冲与丢帧证据，不能仅凭桌面吞吐推断。
+
+## 开发
+
+```sh
+npm run check
+npm test
+npm run inspect -- /path/video.mp4
+paseo plugin reload streaming-video --json
+```
+
+修改播放器或翻译后先执行 `npm run check` 重新生成嵌入资源，再 reload。测试自建小视频，不使用或提交用户素材。
+
+[调研](docs/research.md) · [架构决策](docs/adr/0001-progressive-mp4.md) · [接口设计](docs/design.md) · [后续验收目标](docs/acceptance.md)
+
+社区插件，非 Paseo 官方组件。

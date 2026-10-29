@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Progressive MP4 playback links for Paseo",
+  "description": "Paseo streaming video plugin: fast startup and seeking for large MP4 files",
   "engines": {
     "node": ">=22"
   },
@@ -33,5 +33,14 @@
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flowerinheart/paseo-streaming-video.git"
+  },
+  "homepage": "https://github.com/flowerinheart/paseo-streaming-video",
+  "bugs": {
+    "url": "https://github.com/flowerinheart/paseo-streaming-video/issues"
+  },
+  "license": "MIT"
 }

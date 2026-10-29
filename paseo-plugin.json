@@ -1,1 +1,7 @@
-{"id":"streaming-video","name":"流式视频","requirements":{"paseo":">=0.14.0-beta.2"}}
+{
+  "id": "streaming-video",
+  "name": "Streaming Video",
+  "requirements": {
+    "paseo": ">=0.14.0-beta.2"
+  }
+}

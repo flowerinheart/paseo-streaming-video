@@ -12,9 +12,9 @@ export default function contribute(server: PluginServerContext) {
   const service = new MediaService(config);
   const ready = service.start();
   ready.catch(() => {});
-  server.handle(prepareVideo, async ({ path }) => {
+  server.handle(prepareVideo, async ({ path, language }) => {
     await ready;
-    return service.prepare(path);
+    return service.prepare(path, language);
   });
   return () => {
     service.close();

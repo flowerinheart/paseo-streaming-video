@@ -2,18 +2,27 @@ import type {
   PluginClientContext,
   PluginFilePanelProps,
 } from "@getpaseo/plugin/client";
-import { useRpc } from "@getpaseo/plugin/client";
+import {
+  useRpc,
+  defineTranslations,
+  useTranslation,
+} from "@getpaseo/plugin/client";
 import { copyText } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { View, Text, Pressable } from "react-native";
 import { prepareVideo } from "./shared/video";
 import { openExternal } from "./client/web";
+import { messages, languageFor } from "./shared/i18n.mjs";
+import type { MessageKey } from "./shared/i18n.mjs";
+const translations = defineTranslations({ resources: messages });
 function VideoPanel({ file, theme }: PluginFilePanelProps) {
   const prepare = useRpc(prepareVideo);
+  const { locale, t } = useTranslation(translations);
+  const language = languageFor(locale);
   const playback = useQuery({
-    queryKey: ["streaming-video", "playback-link", file.path],
-    queryFn: () => prepare({ path: file.path }),
+    queryKey: ["streaming-video", "playback-link", file.path, language],
+    queryFn: () => prepare({ path: file.path, language }),
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -23,7 +32,7 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
     refetchInterval: 4 * 60 * 1000,
     refetchIntervalInBackground: false,
   });
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<MessageKey | null>(null);
   const text = { color: theme.colors.foreground },
     button = {
       padding: 12,
@@ -37,10 +46,8 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
   return (
     <View style={{ padding: 16, gap: 12 }}>
       <Text style={text}>{file.name}</Text>
-      <Text style={text}>在浏览器流式播放，可拖动进度。</Text>
-      {playback.isPending && (
-        <Text style={text}>正在准备浏览器播放…</Text>
-      )}
+      <Text style={text}>{t("hint")}</Text>
+      {playback.isPending && <Text style={text}>{t("preparing")}</Text>}
       {playback.error && (
         <>
           <Text style={text}>{playback.error.message}</Text>
@@ -51,7 +58,7 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
             onPress={() => void playback.refetch()}
           >
             <Text style={{ color: "#ffffff", fontWeight: "600" }}>
-              {playback.isFetching ? "正在重试…" : "重试"}
+              {t(playback.isFetching ? "retrying" : "retry")}
             </Text>
           </Pressable>
         </>
@@ -60,16 +67,16 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
         <>
           <Pressable
             accessibilityRole="link"
-            accessibilityLabel="在浏览器播放"
+            accessibilityLabel={t("open")}
             style={button}
             onPress={() => {
               openExternal(playback.data!.url).catch(() =>
-                setMessage("请复制链接，用浏览器打开"),
+                setMessage("openFailed"),
               );
             }}
           >
             <Text style={{ color: "#ffffff", fontWeight: "600" }}>
-              在浏览器播放
+              {t("open")}
             </Text>
           </Pressable>
           <Pressable
@@ -77,24 +84,24 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
             style={button}
             onPress={() => {
               copyText(playback.data!.url)
-                .then(() => setMessage("已复制链接"))
-                .catch(() => setMessage("复制失败"));
+                .then(() => setMessage("copied"))
+                .catch(() => setMessage("copyFailed"));
             }}
           >
             <Text style={{ color: "#ffffff", fontWeight: "600" }}>
-              复制播放链接
+              {t("copy")}
             </Text>
           </Pressable>
         </>
       )}
-      <Text style={text}>{message}</Text>
+      <Text style={text}>{message ? t(message) : ""}</Text>
     </View>
   );
 }
 export default function contribute(client: PluginClientContext) {
   client.addFilePanel({
     id: "streaming-video",
-    title: "流式视频",
+    title: translations.message("panelTitle"),
     icon: "Film",
     files: { extensions: ["mp4"] },
     Component: VideoPanel,

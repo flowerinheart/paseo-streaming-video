@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
+import { languageFor, translate } from "../shared/i18n.mjs";
 import { HTML, JS } from "./player-assets.mjs";
 const run = promisify(execFile),
   token = () => crypto.randomBytes(24).toString("base64url");
@@ -45,6 +46,12 @@ async function faststart(file) {
     await h.close();
   }
 }
+class MediaError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
 export class MediaService {
   constructor(config) {
     this.config = config;
@@ -58,16 +65,21 @@ export class MediaService {
   }
   log(event, data) {
     if (!this.config.diagnosticsPath) return;
-    const line = JSON.stringify({ ...data, time: new Date().toISOString(), event }) + "\n";
+    const line =
+      JSON.stringify({ ...data, time: new Date().toISOString(), event }) + "\n";
     // Bounded temporary diagnostics; never record grants, cookies or source paths.
     if (this.diagnosticBytes + line.length > 10 * 1024 ** 2) return;
     this.diagnosticBytes += line.length;
-    fs.appendFile(this.config.diagnosticsPath, line, { mode: 0o600 }).catch(() => {});
+    fs.appendFile(this.config.diagnosticsPath, line, { mode: 0o600 }).catch(
+      () => {},
+    );
   }
   async start() {
-    if (!this.config.allowedRoots?.length) throw Error("请配置允许的视频目录");
+    if (!this.config.allowedRoots?.length) throw new MediaError("allowedRoots");
     if (this.config.diagnosticsPath) {
-      this.diagnosticBytes = (await fs.stat(this.config.diagnosticsPath).catch(() => ({size:0}))).size;
+      this.diagnosticBytes = (
+        await fs.stat(this.config.diagnosticsPath).catch(() => ({ size: 0 }))
+      ).size;
     }
     this.roots = await Promise.all(
       this.config.allowedRoots.map((r) => fs.realpath(r)),
@@ -75,7 +87,7 @@ export class MediaService {
     await fs.mkdir(this.config.cacheDir, { recursive: true, mode: 0o700 });
     this.server = http.createServer((q, s) =>
       this.request(q, s).catch(() => {
-        if (!s.headersSent) this.json(s, 500, { error: "媒体服务错误" });
+        if (!s.headersSent) this.error(s, 500, "serviceError");
         else s.destroy();
       }),
     );
@@ -92,20 +104,33 @@ export class MediaService {
     });
     s.end(JSON.stringify(data));
   }
+  error(s, status, code) {
+    this.json(s, status, {
+      errorCode: code,
+      error: translate(s.language || "en", code),
+    });
+  }
   prune() {
     const now = Date.now();
     for (const map of [this.grants, this.sessions])
       for (const [k, v] of map) if (v.expires < now) map.delete(k);
   }
-  async prepare(input) {
+  async prepare(input, language = "en") {
     const operation = this.queue.then(() => this.prepareOne(input));
     this.queue = operation.catch(() => {});
-    return operation;
+    return operation.catch((error) => {
+      throw new Error(
+        translate(
+          language,
+          error instanceof MediaError ? error.code : "prepareFailed",
+        ),
+      );
+    });
   }
   async prepareOne(input) {
     this.prune();
     if (this.grants.size >= 256 || this.sessions.size >= 256)
-      throw Error("播放链接数量已达上限，请稍后重试");
+      throw new MediaError("grantLimit");
     const file = await fs.realpath(input);
     if (
       !this.roots.some((r) => {
@@ -115,18 +140,17 @@ export class MediaService {
         );
       })
     )
-      throw Error("视频不在允许目录内");
+      throw new MediaError("outsideRoots");
     if (path.extname(file).toLowerCase() !== ".mp4")
-      throw Error("目前仅支持 MP4");
+      throw new MediaError("mp4Only");
     const source = await fs.stat(file, { bigint: true });
-    if (!source.isFile()) throw Error("需要常规视频文件");
+    if (!source.isFile()) throw new MediaError("regularFile");
     const snapshot = identity(source);
     let a = [...this.assets.values()].find(
       (a) => a.source === file && a.snapshot === snapshot,
     );
     if (!a) {
-      if (this.assets.size >= 64)
-        throw Error("媒体登记数量已达上限，请重新加载插件");
+      if (this.assets.size >= 64) throw new MediaError("assetLimit");
       const { stdout } = await run(
         "ffprobe",
         ["-v", "error", "-show_streams", "-show_format", "-of", "json", file],
@@ -140,12 +164,11 @@ export class MediaService {
         v.pix_fmt !== "yuv420p" ||
         audio.some((s) => s.codec_name !== "aac")
       )
-        throw Error("请使用 H.264 / yuv420p + AAC 的 MP4；当前视频需先转码");
+        throw new MediaError("unsupportedCodec");
       let served = file;
       if (!(await faststart(file))) {
         const budget = this.config.cacheBudget || 2 * 1024 ** 3;
-        if (Number(source.size) > budget)
-          throw Error("视频超过缓存容量，请先转为 faststart MP4");
+        if (Number(source.size) > budget) throw new MediaError("cacheSize");
         const key = crypto
           .createHash("sha256")
           .update(file + snapshot + "faststart-v1")
@@ -159,7 +182,7 @@ export class MediaService {
           for (const e of entries)
             used += (await fs.stat(path.join(this.config.cacheDir, e))).size;
           if (used + Number(source.size) > budget)
-            throw Error("缓存空间不足，请清理未使用缓存后重试");
+            throw new MediaError("cacheFull");
           const temp = served + ".tmp.mp4";
           try {
             await run(
@@ -190,7 +213,7 @@ export class MediaService {
         }
       }
       if (identity(await fs.stat(file, { bigint: true })) !== snapshot)
-        throw Error("视频准备时发生变化，请重试");
+        throw new MediaError("sourceChanged");
       const stat = await fs.stat(served, { bigint: true });
       a = {
         id: token(),
@@ -204,9 +227,18 @@ export class MediaService {
         etag: `"${token()}"`,
       };
       this.assets.set(a.id, a);
-      this.log("asset", { asset: a.id, name: a.name, size: a.size, duration: a.duration,
-        bitrate: Math.round(a.size * 8 / a.duration), width: v.width, height: v.height,
-        fps: v.avg_frame_rate, codec: v.codec_name, profile: v.profile });
+      this.log("asset", {
+        asset: a.id,
+        name: a.name,
+        size: a.size,
+        duration: a.duration,
+        bitrate: Math.round((a.size * 8) / a.duration),
+        width: v.width,
+        height: v.height,
+        fps: v.avg_frame_rate,
+        codec: v.codec_name,
+        profile: v.profile,
+      });
     }
     const grant = token();
     this.grants.set(grant, { id: a.id, expires: Date.now() + 300000 });
@@ -222,15 +254,22 @@ export class MediaService {
     s.setHeader("X-Content-Type-Options", "nosniff");
     s.setHeader("Cache-Control", "no-store");
     this.prune();
+    s.language = languageFor(q.headers["accept-language"] || "en");
     const url = new URL(q.url, "http://localhost");
     const requestId = crypto.randomUUID();
     const started = performance.now();
-    s.on("close", () => this.log("http", {
-      request: requestId, route: url.pathname, method: q.method, status: s.statusCode,
-      ms: Math.round(performance.now() - started), completed: s.writableFinished,
-      range: String(q.headers.range || "").slice(0,100),
-      agent: String(q.headers["user-agent"] || "").slice(0,300),
-    }));
+    s.on("close", () =>
+      this.log("http", {
+        request: requestId,
+        route: url.pathname,
+        method: q.method,
+        status: s.statusCode,
+        ms: Math.round(performance.now() - started),
+        completed: s.writableFinished,
+        range: String(q.headers.range || "").slice(0, 100),
+        agent: String(q.headers["user-agent"] || "").slice(0, 300),
+      }),
+    );
     if (
       q.method === "GET" &&
       /^\/video\/watch\/[A-Za-z0-9_-]+$/.test(url.pathname)
@@ -255,14 +294,14 @@ export class MediaService {
           q.headers.origin,
         )
       ) {
-        this.json(s, 403, { error: "来源不匹配" });
+        this.error(s, 403, "originMismatch");
         return;
       }
       let body = "";
       for await (const chunk of q) {
         body += chunk;
         if (body.length > 4096) {
-          this.json(s, 413, { error: "请求过大" });
+          this.error(s, 413, "requestTooLarge");
           return;
         }
       }
@@ -270,18 +309,23 @@ export class MediaService {
       try {
         data = JSON.parse(body);
       } catch {
-        this.json(s, 400, { error: "无效请求" });
+        this.error(s, 400, "invalidRequest");
         return;
       }
+      s.language = languageFor(data.language || s.language);
       const g = this.grants.get(data.grant),
         a = this.assets.get(data.id);
       if (!g || g.id !== data.id || !a) {
-        this.json(s, 403, { error: "链接已过期或已使用，请重新申请播放链接" });
+        this.error(s, 403, "expiredLink");
         return;
       }
       this.grants.delete(data.grant);
       const key = token();
-      this.sessions.set(key, { id: a.id, expires: Date.now() + 3600000 });
+      this.sessions.set(key, {
+        id: a.id,
+        expires: Date.now() + 3600000,
+        language: s.language,
+      });
       s.setHeader(
         "Set-Cookie",
         `paseo_video=${key}; HttpOnly; SameSite=Strict; Path=/video/assets/${a.id}; Max-Age=3600${(q.headers.origin || this.config.publicBaseUrl).startsWith("https:") ? "; Secure" : ""}`,
@@ -294,9 +338,14 @@ export class MediaService {
       });
       return;
     }
-    const m = /^\/video\/assets\/([A-Za-z0-9_-]+)(\/events)?$/.exec(url.pathname);
-    if (!m || !(m[2] ? q.method === "POST" : ["GET", "HEAD"].includes(q.method))) {
-      this.json(s, 404, { error: "未找到" });
+    const m = /^\/video\/assets\/([A-Za-z0-9_-]+)(\/events)?$/.exec(
+      url.pathname,
+    );
+    if (
+      !m ||
+      !(m[2] ? q.method === "POST" : ["GET", "HEAD"].includes(q.method))
+    ) {
+      this.error(s, 404, "notFound");
       return;
     }
     const a = this.assets.get(m[1]),
@@ -306,31 +355,59 @@ export class MediaService {
         .filter((x) => x.startsWith("paseo_video="))
         .map((x) => x.slice(12));
     if (!a || !cookies.some((k) => this.sessions.get(k)?.id === a.id)) {
-      this.json(s, 403, { error: "播放授权失效，请重新申请链接" });
+      this.error(s, 403, "expiredSession");
       return;
     }
     if (m[2]) {
       let body = "";
       for await (const chunk of q) {
         body += chunk;
-        if (body.length > 4096) { this.json(s,413,{error:"请求过大"}); return; }
+        if (body.length > 4096) {
+          this.error(s, 413, "requestTooLarge");
+          return;
+        }
       }
       let data;
-      try { data = JSON.parse(body); } catch { this.json(s,400,{error:"无效请求"}); return; }
-      const key = cookies.find(k => this.sessions.get(k)?.id === a.id);
+      try {
+        data = JSON.parse(body);
+      } catch {
+        this.error(s, 400, "invalidRequest");
+        return;
+      }
+      const key = cookies.find((k) => this.sessions.get(k)?.id === a.id);
       const session = this.sessions.get(key);
       if (session.lastEvent && Date.now() - session.lastEvent < 500) {
-        this.json(s,429,{error:"诊断请求过快"}); return;
+        this.error(s, 429, "diagnosticsRate");
+        return;
       }
       session.lastEvent = Date.now();
       const safe = {};
       if (Number.isFinite(data.time)) safe.position = data.time;
-      for (const field of ["duration","bufferedAhead","readyState","networkState","stalls","droppedFrames","totalFrames","elapsed","firstFrameMs","networkEstimateMbps","rtt"])
-        if (Number.isFinite(data[field])) safe[field]=data[field];
-      for (const field of ["kind","visibility","error","browser"])
-        if (typeof data[field] === "string") safe[field]=data[field].slice(0,300);
-      this.log("player", { asset: a.id, ...safe, agent: String(q.headers["user-agent"] || "").slice(0,300) });
-      s.writeHead(204);s.end();return;
+      for (const field of [
+        "duration",
+        "bufferedAhead",
+        "readyState",
+        "networkState",
+        "stalls",
+        "droppedFrames",
+        "totalFrames",
+        "elapsed",
+        "firstFrameMs",
+        "networkEstimateMbps",
+        "rtt",
+      ])
+        if (Number.isFinite(data[field])) safe[field] = data[field];
+      for (const field of ["kind", "visibility", "error", "browser"])
+        if (typeof data[field] === "string")
+          safe[field] = data[field].slice(0, 300);
+      this.log("player", {
+        asset: a.id,
+        ...safe,
+        agent: String(q.headers["user-agent"] || "").slice(0, 300),
+      });
+      s.writeHead(204);
+      s.end();
+      return;
     }
     let h;
     try {
@@ -345,7 +422,7 @@ export class MediaService {
     } catch {
       await h?.close();
       this.assets.delete(a.id);
-      this.json(s, 410, { error: "文件已改变或删除，请重新申请链接" });
+      this.error(s, 410, "changedFile");
       return;
     }
     let r =
@@ -367,7 +444,7 @@ export class MediaService {
     if (q.method === "GET" && this.active >= 4) {
       await h.close();
       s.setHeader("Retry-After", "2");
-      this.json(s, 429, { error: "播放连接过多，请稍后重试" });
+      this.error(s, 429, "connectionLimit");
       return;
     }
     const start = r?.start || 0,
@@ -389,15 +466,29 @@ export class MediaService {
     });
     this.streams.add(stream);
     let failure;
-    this.log("stream_start", {request:requestId,asset:a.id,start,end,active:this.active});
+    this.log("stream_start", {
+      request: requestId,
+      asset: a.id,
+      start,
+      end,
+      active: this.active,
+    });
     try {
       await pipeline(stream, s);
     } catch (error) {
       failure = error.code || error.name;
     } finally {
-      this.log("stream_end", { request: requestId, asset: a.id, start, end,
-        bytesRead: stream.bytesRead, ms: Math.round(performance.now()-started),
-        completed: s.writableFinished, failure: failure || null, active: this.active });
+      this.log("stream_end", {
+        request: requestId,
+        asset: a.id,
+        start,
+        end,
+        bytesRead: stream.bytesRead,
+        ms: Math.round(performance.now() - started),
+        completed: s.writableFinished,
+        failure: failure || null,
+        active: this.active,
+      });
       stream.destroy();
       this.streams.delete(stream);
       this.active--;
