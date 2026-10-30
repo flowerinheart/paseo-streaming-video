@@ -34,7 +34,7 @@ The [existing video-panel](https://github.com/ortschun/paseo-video-panel/blob/ma
 
 ## Installation
 
-Requires a plugin-capable Paseo app and daemon (tested daemon: **0.14.0-beta.2**), Node.js **22+**, and `ffmpeg` / `ffprobe` on the daemon machine. The origin service is currently designed for Linux.
+Requires a plugin-capable Paseo app and daemon (tested: **0.14.0**), Node.js **22+** to build, and `ffmpeg` / `ffprobe` on the daemon machine. **Linux, macOS and Windows** daemons are supported.
 
 ```sh
 git clone https://github.com/flowerinheart/paseo-streaming-video.git
@@ -42,26 +42,25 @@ cd paseo-streaming-video
 npm ci
 npm run check
 npm test
+paseo plugin install "$PWD" --json
 ```
 
-Create `~/.paseo/streaming-video.json` (or `$PASEO_HOME/streaming-video.json`), using your own directories and HTTPS host:
+Plugins must be enabled in Paseo (`"pluginsEnabled": true` in `~/.paseo/config.json`). Install ffmpeg with your package manager, e.g. `winget install Gyan.FFmpeg`, `brew install ffmpeg` or `apt install ffmpeg`, then restart Paseo so the daemon sees the new `PATH`.
 
-```json
-{
-  "port": 9780,
-  "publicBaseUrl": "https://video.example.com",
-  "localBaseUrl": "http://127.0.0.1:9780",
-  "allowedRoots": ["/absolute/path/to/video-outputs"],
-  "cacheDir": "/absolute/path/to/private-video-cache",
-  "cacheBudget": 2147483648
-}
-```
+### Quick start: choose how the phone reaches the video
 
-The allowed directories must exist. Expose **`/video/`** on your HTTPS host and route it to the loopback origin; a reverse SSH tunnel is one supported deployment. This is a separate media route, not a change to Paseo's chat relay. Follow the [English deployment guide](docs/deployment.en.md) or [中文部署说明](docs/deployment.md) before using a phone or remote browser.
+The browser fetches the video over HTTP, and the hosted relay `relay.paseo.sh` only carries Paseo's own encrypted traffic. So the plugin needs one of the routes below. All of them are set in the optional `~/.paseo/streaming-video.json` (or `$PASEO_HOME/streaming-video.json`). The panel shows which route a link uses and warns when a link only works on the daemon machine.
 
-```sh
-paseo plugin install /absolute/path/to/paseo-streaming-video --json
-```
+| Route | Needs | `streaming-video.json` |
+| --- | --- | --- |
+| **Daemon machine only** (default) | nothing | none |
+| **Same Wi-Fi** | phone and computer on one network; allow the port in the firewall | `{"lan": true}` |
+| **Your own HTTPS entry** (Tailscale Funnel, Cloudflare Tunnel, any reverse proxy to `127.0.0.1:9780`) | that tool | `{"publicBaseUrl": "https://videos.example.com"}` |
+| **Self-hosted Paseo relay** (recommended for remote use) | run `gateway/install.sh` once on the relay VPS | `{"gateway": {}}`, or `{"gateway": {"proxy": "relay"}}` when port 22 is blocked |
+
+With the gateway, the address comes from your Paseo relay setting and server ID. Adding a machine means signing its key with `node gateway/sign.mjs <ca-key> "<key from plugin logs>"`; the VPS is not touched again. Only `.mp4` files can be served, every link is a short-lived one-time grant, and `allowedRoots` (default: your home directory) narrows which directories qualify.
+
+All options, the Nginx snippet, the gateway and Windows notes are in the [English deployment guide](docs/deployment.en.md) / [中文部署说明](docs/deployment.md).
 
 Open an MP4 in Paseo, select **Streaming Video**, then press **Play in browser**. No manual “generate link” step. **Copy playback link** is equally prominent.
 
@@ -78,7 +77,7 @@ flowchart LR
     P[Paseo file panel] -->|Prepare link: metadata only| O[Local plugin origin]
     P -->|Open authorized link| B[Browser native video player]
     B -->|HTTPS + HTTP Range| H[HTTPS reverse proxy]
-    H -->|Optional independent SSH tunnel| O
+    H -->|Built-in SSH reverse tunnel| O
     O -->|Bounded file stream| F[Original faststart MP4 or remux cache]
 ```
 

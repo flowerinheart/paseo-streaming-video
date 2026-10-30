@@ -1,6 +1,7 @@
 import http from "node:http";
 import { promises as fs, constants, createReadStream } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -46,6 +47,18 @@ async function faststart(file) {
     await h.close();
   }
 }
+/** First private IPv4 (RFC 1918), so links never point at a VPN or public address. */
+export function lanAddress(interfaces = os.networkInterfaces()) {
+  for (const list of Object.values(interfaces))
+    for (const a of list ?? [])
+      if (
+        a.family === "IPv4" &&
+        !a.internal &&
+        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)
+      )
+        return a.address;
+  return null;
+}
 class MediaError extends Error {
   constructor(code) {
     super(code);
@@ -81,9 +94,12 @@ export class MediaService {
         await fs.stat(this.config.diagnosticsPath).catch(() => ({ size: 0 }))
       ).size;
     }
-    this.roots = await Promise.all(
-      this.config.allowedRoots.map((r) => fs.realpath(r)),
-    );
+    this.roots = (
+      await Promise.all(
+        this.config.allowedRoots.map((r) => fs.realpath(r).catch(() => null)),
+      )
+    ).filter(Boolean);
+    if (!this.roots.length) throw new MediaError("allowedRoots");
     await fs.mkdir(this.config.cacheDir, { recursive: true, mode: 0o700 });
     this.server = http.createServer((q, s) =>
       this.request(q, s).catch(() => {
@@ -91,11 +107,42 @@ export class MediaService {
         else s.destroy();
       }),
     );
-    await new Promise((ok, no) => {
-      this.server.once("error", no);
-      this.server.listen(this.config.port ?? 9780, "127.0.0.1", ok);
-    });
+    const listen = (port) =>
+      new Promise((ok, no) => {
+        this.server.once("error", no);
+        this.server.listen(port, this.config.lan ? "0.0.0.0" : "127.0.0.1", () => {
+          this.server.off("error", no);
+          ok();
+        });
+      });
+    try {
+      await listen(this.config.port ?? this.config.defaultPort ?? 9780);
+    } catch (error) {
+      // Only an unconfigured default port may move; a tunnel or proxy may depend on an explicit one.
+      if (error.code !== "EADDRINUSE" || this.config.port !== undefined)
+        throw new MediaError("portInUse");
+      await listen(0);
+    }
+    this.port = this.server.address().port;
+    this.localBaseUrl =
+      this.config.localBaseUrl || `http://127.0.0.1:${this.port}`;
+    const lanIp = this.config.lan && lanAddress();
+    this.lanBaseUrl = lanIp ? `http://${lanIp}:${this.port}` : null;
     return this;
+  }
+  baseUrl() {
+    return this.config.publicBaseUrl || this.localBaseUrl;
+  }
+  async tool(name, args, options) {
+    try {
+      return await run(this.config[`${name}Path`] || name, args, {
+        windowsHide: true,
+        ...options,
+      });
+    } catch (error) {
+      if (error.code === "ENOENT") throw new MediaError("ffmpegMissing");
+      throw error;
+    }
   }
   json(s, status, data) {
     s.writeHead(status, {
@@ -151,7 +198,7 @@ export class MediaService {
     );
     if (!a) {
       if (this.assets.size >= 64) throw new MediaError("assetLimit");
-      const { stdout } = await run(
+      const { stdout } = await this.tool(
         "ffprobe",
         ["-v", "error", "-show_streams", "-show_format", "-of", "json", file],
         { maxBuffer: 1024 * 1024, timeout: 30000 },
@@ -185,7 +232,7 @@ export class MediaService {
             throw new MediaError("cacheFull");
           const temp = served + ".tmp.mp4";
           try {
-            await run(
+            await this.tool(
               "ffmpeg",
               [
                 "-v",
@@ -244,7 +291,10 @@ export class MediaService {
     this.grants.set(grant, { id: a.id, expires: Date.now() + 300000 });
     return {
       name: a.name,
-      url: `${this.config.publicBaseUrl}/video/watch/${a.id}#grant=${grant}`,
+      url: `${this.baseUrl()}/video/watch/${a.id}#grant=${grant}`,
+      lanUrl: this.lanBaseUrl
+        ? `${this.lanBaseUrl}/video/watch/${a.id}#grant=${grant}`
+        : undefined,
       duration: a.duration,
       size: a.size,
     };
@@ -290,9 +340,10 @@ export class MediaService {
     if (q.method === "POST" && url.pathname === "/video/session") {
       if (
         q.headers.origin &&
-        ![this.config.publicBaseUrl, this.config.localBaseUrl].includes(
-          q.headers.origin,
-        )
+        ![this.config.publicBaseUrl, this.localBaseUrl, this.lanBaseUrl]
+          .filter(Boolean)
+          .map((u) => new URL(u).origin)
+          .includes(q.headers.origin)
       ) {
         this.error(s, 403, "originMismatch");
         return;
@@ -326,15 +377,17 @@ export class MediaService {
         expires: Date.now() + 3600000,
         language: s.language,
       });
+      // No Path: the browser scopes it to this request's directory, which
+      // includes any reverse-proxy prefix the origin cannot see.
       s.setHeader(
         "Set-Cookie",
-        `paseo_video=${key}; HttpOnly; SameSite=Strict; Path=/video/assets/${a.id}; Max-Age=3600${(q.headers.origin || this.config.publicBaseUrl).startsWith("https:") ? "; Secure" : ""}`,
+        `paseo_video_${a.id}=${key}; HttpOnly; SameSite=Strict; Max-Age=3600${(q.headers.origin || this.baseUrl()).startsWith("https:") ? "; Secure" : ""}`,
       );
       this.json(s, 200, {
         name: a.name,
         duration: a.duration,
         size: a.size,
-        media: `/video/assets/${a.id}`,
+        media: `../assets/${a.id}`,
       });
       return;
     }
@@ -348,12 +401,13 @@ export class MediaService {
       this.error(s, 404, "notFound");
       return;
     }
-    const a = this.assets.get(m[1]),
+    const name = `paseo_video_${m[1]}=`,
+      a = this.assets.get(m[1]),
       cookies = (q.headers.cookie || "")
         .split(";")
         .map((x) => x.trim())
-        .filter((x) => x.startsWith("paseo_video="))
-        .map((x) => x.slice(12));
+        .filter((x) => x.startsWith(name))
+        .map((x) => x.slice(name.length));
     if (!a || !cookies.some((k) => this.sessions.get(k)?.id === a.id)) {
       this.error(s, 403, "expiredSession");
       return;

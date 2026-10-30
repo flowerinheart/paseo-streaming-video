@@ -23,10 +23,9 @@ test("English and Chinese dictionaries have identical, nonempty keys and fallbac
 });
 
 test("embedded player is current and contains both language resources", async () => {
-  const source = await readFile(
-    new URL("../public/player.js", import.meta.url),
-    "utf8",
-  );
+  const source = (
+    await readFile(new URL("../public/player.js", import.meta.url), "utf8")
+  ).replace(/\r\n/g, "\n");
   assert.ok(JS.endsWith(source));
   assert.ok(JS.includes(messages.en.expiredLink));
   assert.ok(JS.includes(messages.zh.expiredLink));

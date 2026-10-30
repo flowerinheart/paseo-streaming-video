@@ -95,14 +95,26 @@ test("authenticated HTTP, exact ranges, remux and changed-source revocation", as
   });
   assert.equal(res.status, 206);
   await res.arrayBuffer();
+  // Earlier responses may still be closing; their decrement must not race the forced limit.
+  while (service.active) await new Promise((r) => setTimeout(r, 10));
   service.active = 4;
   res = await fetch(base + `/video/assets/${id}`, { headers: { cookie } });
   assert.equal(res.status, 429);
   service.active = 0;
-  await assert.rejects(service.prepare("/etc/passwd"), /allowed directories/);
+  const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "outside-")),
+    outside = path.join(outsideDir, "outside.mp4");
+  t.after(() => fs.rm(outsideDir, { recursive: true, force: true }));
+  await fs.copyFile(file, outside);
+  await assert.rejects(service.prepare(outside), /allowed directories/);
   const escape = path.join(dir, "escape.mp4");
-  await fs.symlink("/etc/passwd", escape);
-  await assert.rejects(service.prepare(escape), /allowed directories/);
+  try {
+    await fs.symlink(outside, escape);
+  } catch (error) {
+    // Unprivileged Windows accounts cannot create symlinks.
+    if (error.code !== "EPERM") throw error;
+  }
+  if (await fs.lstat(escape).catch(() => null))
+    await assert.rejects(service.prepare(escape), /allowed directories/);
   const again = await service.prepare(file);
   assert.equal(new URL(again.url).pathname, u.pathname);
   const expiredGrant = new URLSearchParams(
@@ -152,7 +164,7 @@ test("cancelled transfer closes file stream without reading whole file", async (
     http
       .get(
         `http://127.0.0.1:${service.server.address().port}/video/assets/test`,
-        { headers: { cookie: "paseo_video=session" } },
+        { headers: { cookie: "paseo_video_test=session" } },
         ok,
       )
       .on("error", no),
@@ -172,6 +184,6 @@ test('diagnostics preserve wall clock and require the asset session',async t=>{
  const service=new MediaService({allowedRoots:[dir],cacheDir:path.join(dir,'cache'),port:0,publicBaseUrl:'http://127.0.0.1',diagnosticsPath:log});await service.start();t.after(async()=>{service.close();await fs.rm(dir,{recursive:true,force:true});});
  service.assets.set('test',{id:'test'});service.sessions.set('session',{id:'test',expires:Date.now()+10000});const endpoint=`http://127.0.0.1:${service.server.address().port}/video/assets/test/events`;
  assert.equal((await fetch(endpoint,{method:'POST',body:'{}'})).status,403);
- const res=await fetch(endpoint,{method:'POST',headers:{cookie:'paseo_video=session'},body:JSON.stringify({time:4.5,kind:'waiting',bufferedAhead:0,readyState:2,grant:'never-log-this',path:'/never-log-this'})});assert.equal(res.status,204);
- await new Promise(r=>setTimeout(r,30));const content=await fs.readFile(log,'utf8'),row=content.split('\n').filter(Boolean).map(JSON.parse).find(r=>r.event==='player');assert.ok(Number.isFinite(Date.parse(row.time)));assert.equal(row.position,4.5);assert.equal(row.bufferedAhead,0);assert.ok(!content.includes('never-log-this'));assert.ok(!content.includes('paseo_video=session'));
+ const res=await fetch(endpoint,{method:'POST',headers:{cookie:'paseo_video_test=session'},body:JSON.stringify({time:4.5,kind:'waiting',bufferedAhead:0,readyState:2,grant:'never-log-this',path:'/never-log-this'})});assert.equal(res.status,204);
+ await new Promise(r=>setTimeout(r,30));const content=await fs.readFile(log,'utf8'),row=content.split('\n').filter(Boolean).map(JSON.parse).find(r=>r.event==='player');assert.ok(Number.isFinite(Date.parse(row.time)));assert.equal(row.position,4.5);assert.equal(row.bufferedAhead,0);assert.ok(!content.includes('never-log-this'));assert.ok(!content.includes('paseo_video_test=session'));
 });

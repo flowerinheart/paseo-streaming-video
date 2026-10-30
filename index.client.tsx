@@ -65,6 +65,9 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
       )}
       {playback.data && !playback.error && (
         <>
+          {playback.data.warning && (
+            <Text style={{ color: "#b45309" }}>{playback.data.warning}</Text>
+          )}
           <Pressable
             accessibilityRole="link"
             accessibilityLabel={t("open")}
@@ -92,6 +95,25 @@ function VideoPanel({ file, theme }: PluginFilePanelProps) {
               {t("copy")}
             </Text>
           </Pressable>
+          {playback.data.lanUrl && (
+            <>
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={t("openLan")}
+                style={{ ...button, backgroundColor: "#1d4ed8" }}
+                onPress={() => {
+                  openExternal(playback.data!.lanUrl!).catch(() =>
+                    setMessage("openFailed"),
+                  );
+                }}
+              >
+                <Text style={{ color: "#ffffff", fontWeight: "600" }}>
+                  {t("openLan")}
+                </Text>
+              </Pressable>
+              <Text style={text}>{t("lanHint")}</Text>
+            </>
+          )}
         </>
       )}
       <Text style={text}>{message ? t(message) : ""}</Text>

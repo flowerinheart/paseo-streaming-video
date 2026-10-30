@@ -11,5 +11,8 @@ export const prepareVideo = defineRpc({
     url: z.string(),
     duration: z.number(),
     size: z.number(),
+    lanUrl: z.string().optional(),
+    transport: z.enum(["gateway", "tunnel", "public", "local"]).default("local"),
+    warning: z.string().optional(),
   }),
 });

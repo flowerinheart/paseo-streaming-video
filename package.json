@@ -11,6 +11,7 @@
     "check": "node scripts/embed-player.mjs && npm run typecheck && node --check server/media-service.mjs && node --check public/player.js",
     "inspect": "node scripts/inspect-media.mjs",
     "probe": "node scripts/probe-range.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },
@@ -22,7 +23,9 @@
     "client/",
     "server/",
     "shared/",
-    "public/"
+    "public/",
+    "gateway/",
+    "scripts/ssh-ws-proxy.mjs"
   ],
   "devDependencies": {
     "@getpaseo/plugin": "0.14.0",

@@ -34,7 +34,7 @@
 
 ## 安装
 
-需要支持插件的 Paseo 客户端与 daemon（已测 daemon **0.14.0-beta.2**）、Node.js **22+**，以及开发机上的 `ffmpeg` / `ffprobe`。媒体源站目前面向 Linux。
+需要支持插件的 Paseo 客户端与 daemon（已测 **0.14.0**）、构建用的 Node.js **22+**，以及 daemon 机器上的 `ffmpeg` / `ffprobe`。支持 **Linux、macOS 和 Windows**。
 
 ```sh
 git clone https://github.com/flowerinheart/paseo-streaming-video.git
@@ -42,26 +42,25 @@ cd paseo-streaming-video
 npm ci
 npm run check
 npm test
+paseo plugin install "$PWD" --json
 ```
 
-创建 `~/.paseo/streaming-video.json`，也可通过 `$PASEO_HOME` 指定目录：
+Paseo 需开启插件（`~/.paseo/config.json` 中 `"pluginsEnabled": true`）。用包管理器安装 ffmpeg，例如 `winget install Gyan.FFmpeg`、`brew install ffmpeg` 或 `apt install ffmpeg`，然后重启 Paseo，让 daemon 读到新的 `PATH`。
 
-```json
-{
-  "port": 9780,
-  "publicBaseUrl": "https://video.example.com",
-  "localBaseUrl": "http://127.0.0.1:9780",
-  "allowedRoots": ["/absolute/path/to/video-outputs"],
-  "cacheDir": "/absolute/path/to/private-video-cache",
-  "cacheBudget": 2147483648
-}
-```
+### 快速开始：选择手机访问视频的方式
 
-允许的视频目录必须已存在。在自己的 HTTPS 主机上将 **`/video/`** 转发到本机回环源站，可使用独立 SSH 反向隧道。这是独立媒体通道，不是修改 Paseo 聊天中继。手机或远程浏览器使用前请参照 [中文部署说明](docs/deployment.md) 或 [English deployment](docs/deployment.en.md)。
+浏览器通过 HTTP 拉取视频，而官方中继 `relay.paseo.sh` 只转发 Paseo 自己的加密连接，所以需要下面任选一种访问方式。配置都写在可选的 `~/.paseo/streaming-video.json`（或 `$PASEO_HOME/streaming-video.json`）中。面板会显示链接走的是哪种方式；如果链接只能在 daemon 所在电脑上打开，也会给出提示。
 
-```sh
-paseo plugin install /absolute/path/to/paseo-streaming-video --json
-```
+| 方式 | 前提 | `streaming-video.json` |
+| --- | --- | --- |
+| **仅 daemon 所在电脑**（默认） | 无 | 不需要 |
+| **同一 Wi-Fi 直连** | 手机和电脑在同一网络，防火墙放行端口 | `{"lan": true}` |
+| **自有 HTTPS 入口**（Tailscale Funnel、Cloudflare Tunnel 或任意反向代理到 `127.0.0.1:9780`） | 对应工具 | `{"publicBaseUrl": "https://videos.example.com"}` |
+| **自建 Paseo 中继**（远程使用推荐） | 在中继 VPS 上运行一次 `gateway/install.sh` | `{"gateway": {}}`；22 端口不通时用 `{"gateway": {"proxy": "relay"}}` |
+
+使用网关时，地址由 Paseo 中继设置和服务器 ID 自动得出。新增电脑只需用 `node gateway/sign.mjs <CA 私钥> "<插件日志中的公钥>"` 签发证书，无需再改动 VPS。插件只会提供 `.mp4` 文件，每个链接都是短时有效的一次性授权；`allowedRoots`（默认为用户主目录）可进一步限定可播放的目录。
+
+全部配置项、Nginx 片段、网关和 Windows 说明见 [中文部署说明](docs/deployment.md) / [English deployment](docs/deployment.en.md)。
 
 在 Paseo 打开 MP4，选择 **流式视频 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
 
@@ -78,7 +77,7 @@ flowchart LR
     P[Paseo 文件面板] -->|申请链接，仅元数据| O[本机插件源站]
     P -->|打开授权链接| B[浏览器原生视频播放器]
     B -->|HTTPS + HTTP Range| H[HTTPS 反向代理]
-    H -->|可选独立 SSH 隧道| O
+    H -->|内置 SSH 反向隧道| O
     O -->|有界文件流| F[原始 faststart MP4 或缓存副本]
 ```
 

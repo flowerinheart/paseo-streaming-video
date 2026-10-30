@@ -47,6 +47,21 @@ export const messages = {
     connectionLimit: "Too many playback connections. Try again shortly.",
     prepareFailed:
       "Could not prepare this video. Check the file and server configuration.",
+    ffmpegMissing:
+      "ffmpeg / ffprobe not found on the daemon machine. Install them or set ffmpegPath / ffprobePath.",
+    portInUse:
+      "The configured media port is already in use. Change port in streaming-video.json.",
+    configInvalid: "streaming-video.json is not valid JSON.",
+    gatewayConfig:
+      "Gateway needs a self-hosted relay (or gateway.host) and a Paseo server ID. Showing a local-only link.",
+    gatewayCert:
+      "Gateway certificate missing. See plugin logs for the key to sign. Showing a local-only link.",
+    tunnelDown:
+      "Remote tunnel is offline. This link only works on the daemon machine.",
+    localOnly:
+      "This link opens only on the daemon computer. For a phone, set \"lan\": true, publicBaseUrl, or gateway in streaming-video.json (see the README quick start).",
+    openLan: "Play on same Wi-Fi (direct)",
+    lanHint: "Direct link: faster, works only when the phone is on the same network.",
   },
   zh: {
     panelTitle: "流式视频",
@@ -91,6 +106,18 @@ export const messages = {
     changedFile: "文件已改变或删除，请从 Paseo 重新打开视频。",
     connectionLimit: "播放连接过多，请稍后重试。",
     prepareFailed: "无法准备视频，请检查文件和服务器配置。",
+    ffmpegMissing:
+      "daemon 所在机器上找不到 ffmpeg / ffprobe，请安装或设置 ffmpegPath / ffprobePath。",
+    portInUse: "配置的媒体端口已被占用，请修改 streaming-video.json 中的 port。",
+    configInvalid: "streaming-video.json 不是有效的 JSON。",
+    gatewayConfig:
+      "网关需要自建中继（或 gateway.host）和 Paseo 服务器 ID，当前仅提供本机链接。",
+    gatewayCert: "缺少网关证书，请在插件日志中查看待签名的公钥。当前仅提供本机链接。",
+    tunnelDown: "远程隧道离线，此链接只能在 daemon 所在电脑上打开。",
+    localOnly:
+      "此链接只能在 daemon 所在电脑上打开。要在手机上播放，请在 streaming-video.json 中设置 \"lan\": true、publicBaseUrl 或 gateway（见 README 快速开始）。",
+    openLan: "同一 Wi-Fi 直连播放",
+    lanHint: "直连链接更快，但仅在手机与电脑处于同一网络时可用。",
   },
 };
 export function languageFor(locale = "en") {

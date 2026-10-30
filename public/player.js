@@ -75,7 +75,8 @@ video.addEventListener("error", () => {
   const grant = new URLSearchParams(location.hash.slice(1)).get("grant");
   history.replaceState(null, "", location.pathname);
   try {
-    const res = await fetch("/video/session", {
+    // Relative URLs keep a reverse-proxy path prefix (e.g. /host-a/video/...).
+    const res = await fetch("../session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -143,7 +144,7 @@ function reportPlayback(kind) {
   }).catch(() => {});
 }
 video.addEventListener("loadedmetadata", () => {
-  diagnosticMedia = video.getAttribute("src");
+  diagnosticMedia = video.currentSrc || video.src;
   reportPlayback("metadata");
   clearInterval(diagnosticTimer);
   diagnosticTimer = setInterval(() => {

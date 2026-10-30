@@ -39,7 +39,16 @@ export type MessageKey =
   | "diagnosticsRate"
   | "changedFile"
   | "connectionLimit"
-  | "prepareFailed";
+  | "prepareFailed"
+  | "ffmpegMissing"
+  | "portInUse"
+  | "configInvalid"
+  | "gatewayConfig"
+  | "gatewayCert"
+  | "tunnelDown"
+  | "localOnly"
+  | "openLan"
+  | "lanHint";
 export const messages: Record<"en" | "zh", Record<MessageKey, string>>;
 export function languageFor(locale?: string): "en" | "zh";
 export function translate(locale: string, key: MessageKey): string;
