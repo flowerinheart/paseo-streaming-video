@@ -91,7 +91,19 @@ video.addEventListener("error", () => {
       return;
     }
     fileName = data.name;
-    video.src = data.media;
+    const target =
+      data.kind === "audio" ? document.getElementById("audio") : video;
+    if (target !== video) {
+      video.hidden = true;
+      target.hidden = false;
+      target.addEventListener("playing", () => setStatus("playing"));
+      target.addEventListener("pause", () =>
+        setStatus(target.ended ? "ended" : "paused"),
+      );
+      target.addEventListener("ended", () => setStatus("ended"));
+      target.addEventListener("error", () => setStatus("videoFailed"));
+    }
+    target.src = data.media;
     metrics.authorized = performance.now();
     setStatus("ready");
   } catch (e) {

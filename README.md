@@ -58,11 +58,11 @@ The browser fetches the video over HTTP, and the hosted relay `relay.paseo.sh` o
 | **Your own HTTPS entry** (Tailscale Funnel, Cloudflare Tunnel, any reverse proxy to `127.0.0.1:9780`) | that tool | `{"publicBaseUrl": "https://videos.example.com"}` |
 | **Self-hosted Paseo relay** (recommended for remote use) | run `gateway/install.sh` once on the relay VPS | `{"gateway": {}}`, or `{"gateway": {"proxy": "relay"}}` when port 22 is blocked |
 
-With the gateway, the address comes from your Paseo relay setting and server ID. Adding a machine means signing its key with `node gateway/sign.mjs <ca-key> "<key from plugin logs>"`; the VPS is not touched again. Only `.mp4` files can be served, every link is a short-lived one-time grant, and `allowedRoots` (default: your home directory) narrows which directories qualify.
+With the gateway, the address comes from your Paseo relay setting and server ID. Adding a machine means signing its key with `node gateway/sign.mjs <ca-key> "<key from plugin logs>"`; the VPS is not touched again. Only `.mp4` and `.mp3` files can be served, every link is a short-lived one-time grant, and `allowedRoots` (default: your home directory) narrows which directories qualify.
 
 All options, the Nginx snippet, the gateway and Windows notes are in the [English deployment guide](docs/deployment.en.md) / [中文部署说明](docs/deployment.md).
 
-Open an MP4 in Paseo, select **Streaming Video**, then press **Play in browser**. No manual “generate link” step. **Copy playback link** is equally prominent.
+Open an MP4 or MP3 in Paseo, select **Streaming Video**, then press **Play in browser**. No manual “generate link” step. **Copy playback link** is equally prominent.
 
 ## English and Chinese
 

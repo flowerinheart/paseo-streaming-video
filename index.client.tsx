@@ -125,7 +125,7 @@ export default function contribute(client: PluginClientContext) {
     id: "streaming-video",
     title: translations.message("panelTitle"),
     icon: "Film",
-    files: { extensions: ["mp4"] },
+    files: { extensions: ["mp4", "mp3"] },
     Component: VideoPanel,
   });
   return () => {};

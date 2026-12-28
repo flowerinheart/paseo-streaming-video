@@ -58,11 +58,11 @@ Paseo 需开启插件（`~/.paseo/config.json` 中 `"pluginsEnabled": true`）�
 | **自有 HTTPS 入口**（Tailscale Funnel、Cloudflare Tunnel 或任意反向代理到 `127.0.0.1:9780`） | 对应工具 | `{"publicBaseUrl": "https://videos.example.com"}` |
 | **自建 Paseo 中继**（远程使用推荐） | 在中继 VPS 上运行一次 `gateway/install.sh` | `{"gateway": {}}`；22 端口不通时用 `{"gateway": {"proxy": "relay"}}` |
 
-使用网关时，地址由 Paseo 中继设置和服务器 ID 自动得出。新增电脑只需用 `node gateway/sign.mjs <CA 私钥> "<插件日志中的公钥>"` 签发证书，无需再改动 VPS。插件只会提供 `.mp4` 文件，每个链接都是短时有效的一次性授权；`allowedRoots`（默认为用户主目录）可进一步限定可播放的目录。
+使用网关时，地址由 Paseo 中继设置和服务器 ID 自动得出。新增电脑只需用 `node gateway/sign.mjs <CA 私钥> "<插件日志中的公钥>"` 签发证书，无需再改动 VPS。插件只会提供 `.mp4` 和 `.mp3` 文件，每个链接都是短时有效的一次性授权；`allowedRoots`（默认为用户主目录）可进一步限定可播放的目录。
 
 全部配置项、Nginx 片段、网关和 Windows 说明见 [中文部署说明](docs/deployment.md) / [English deployment](docs/deployment.en.md)。
 
-在 Paseo 打开 MP4，选择 **流式视频 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
+在 Paseo 打开 MP4 或 MP3，选择 **流式视频 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
 
 ## 中文与英文
 

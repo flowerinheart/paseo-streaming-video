@@ -188,8 +188,8 @@ export class MediaService {
       })
     )
       throw new MediaError("outsideRoots");
-    if (path.extname(file).toLowerCase() !== ".mp4")
-      throw new MediaError("mp4Only");
+    const ext = path.extname(file).toLowerCase();
+    if (ext !== ".mp4" && ext !== ".mp3") throw new MediaError("mp4Only");
     const source = await fs.stat(file, { bigint: true });
     if (!source.isFile()) throw new MediaError("regularFile");
     const snapshot = identity(source);
@@ -204,16 +204,28 @@ export class MediaService {
         { maxBuffer: 1024 * 1024, timeout: 30000 },
       );
       const meta = JSON.parse(stdout),
-        v = meta.streams.find((s) => s.codec_type === "video"),
-        audio = meta.streams.filter((s) => s.codec_type === "audio");
-      if (
-        v?.codec_name !== "h264" ||
-        v.pix_fmt !== "yuv420p" ||
-        audio.some((s) => s.codec_name !== "aac")
-      )
-        throw new MediaError("unsupportedCodec");
-      let served = file;
-      if (!(await faststart(file))) {
+        kind = ext === ".mp3" ? "audio" : "video";
+      let v = null,
+        served = file;
+      if (kind === "audio") {
+        const tracks = meta.streams.filter((s) => s.codec_type === "audio");
+        if (
+          tracks.length !== 1 ||
+          tracks[0].codec_name !== "mp3" ||
+          meta.streams.some((s) => s.codec_type === "video")
+        )
+          throw new MediaError("unsupportedCodec");
+      } else {
+        v = meta.streams.find((s) => s.codec_type === "video");
+        const audio = meta.streams.filter((s) => s.codec_type === "audio");
+        if (
+          v?.codec_name !== "h264" ||
+          v.pix_fmt !== "yuv420p" ||
+          audio.some((s) => s.codec_name !== "aac")
+        )
+          throw new MediaError("unsupportedCodec");
+      }
+      if (kind === "video" && !(await faststart(file))) {
         const budget = this.config.cacheBudget || 2 * 1024 ** 3;
         if (Number(source.size) > budget) throw new MediaError("cacheSize");
         const key = crypto
@@ -271,6 +283,8 @@ export class MediaService {
         size: Number(stat.size),
         name: path.basename(file),
         duration: Number(meta.format.duration),
+        kind,
+        contentType: kind === "audio" ? "audio/mpeg" : "video/mp4",
         etag: `"${token()}"`,
       };
       this.assets.set(a.id, a);
@@ -280,11 +294,12 @@ export class MediaService {
         size: a.size,
         duration: a.duration,
         bitrate: Math.round((a.size * 8) / a.duration),
-        width: v.width,
-        height: v.height,
-        fps: v.avg_frame_rate,
-        codec: v.codec_name,
-        profile: v.profile,
+        width: v?.width,
+        height: v?.height,
+        fps: v?.avg_frame_rate,
+        codec: v?.codec_name || "mp3",
+        profile: v?.profile,
+        kind,
       });
     }
     const grant = token();
@@ -387,6 +402,7 @@ export class MediaService {
         name: a.name,
         duration: a.duration,
         size: a.size,
+        kind: a.kind || "video",
         media: `../assets/${a.id}`,
       });
       return;
@@ -484,7 +500,7 @@ export class MediaService {
         ? null
         : range(q.headers.range, a.size);
     const headers = {
-      "Content-Type": "video/mp4",
+      "Content-Type": a.contentType || "video/mp4",
       "Accept-Ranges": "bytes",
       ETag: a.etag,
       "Cache-Control": "private, no-store",

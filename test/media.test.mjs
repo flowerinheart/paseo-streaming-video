@@ -130,6 +130,63 @@ test("authenticated HTTP, exact ranges, remux and changed-source revocation", as
   res = await fetch(base + `/video/assets/${id}`, { headers: { cookie } });
   assert.equal(res.status, 410);
 });
+test("mp3 plays in the browser session as audio/mpeg", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stream-mp3-")),
+    file = path.join(dir, "tone.mp3");
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=1",
+    "-c:a",
+    "libmp3lame",
+    "-q:a",
+    "7",
+    file,
+  ]);
+  const service = new MediaService({
+    allowedRoots: [dir],
+    cacheDir: path.join(dir, "cache"),
+    port: 0,
+    publicBaseUrl: "http://127.0.0.1",
+  });
+  await service.start();
+  const base = `http://127.0.0.1:${service.server.address().port}`;
+  service.config.publicBaseUrl = base;
+  t.after(async () => {
+    service.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const info = await service.prepare(file),
+    u = new URL(info.url),
+    id = u.pathname.split("/").pop(),
+    grant = new URLSearchParams(u.hash.slice(1)).get("grant");
+  assert.equal(service.assets.get(id).file, file);
+  assert.equal(service.assets.get(id).contentType, "audio/mpeg");
+  const page = await fetch(base + `/video/watch/${id}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<audio id="audio"/);
+  const session = await fetch(base + "/video/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, grant }),
+  });
+  assert.equal(session.status, 200);
+  const body = await session.json();
+  assert.equal(body.kind, "audio");
+  const cookie = session.headers.get("set-cookie").split(";")[0];
+  const media = await fetch(base + `/video/assets/${id}`, {
+    headers: { cookie, Range: "bytes=0-2" },
+  });
+  assert.equal(media.status, 206);
+  assert.equal(media.headers.get("content-type"), "audio/mpeg");
+  assert.equal((await media.arrayBuffer()).byteLength, 3);
+  const wav = path.join(dir, "nope.wav");
+  await fs.writeFile(wav, "not-audio");
+  await assert.rejects(service.prepare(wav), /MP3/);
+});
 test("cancelled transfer closes file stream without reading whole file", async (t) => {
   const { default: http } = await import("node:http");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "video-cancel-")),
