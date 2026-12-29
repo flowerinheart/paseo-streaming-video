@@ -4,6 +4,12 @@
 
 [简体中文](README.zh-CN.md) · [Installation](#installation) · [How it works](#how-it-works) · [Benchmark evidence](docs/verification.md)
 
+## Inline media cards (0.2.0)
+
+Assistant replies containing local or workspace-relative media paths show playback cards on desktop/web, including with Better Paseo. Press **Play inline** and use the video’s top-right **Fullscreen** button. Fullscreen preserves the playback session and source aspect ratio. Native mobile clients use browser playback.
+
+Plugins run on the daemon that owns the workspace. Update the installation on every paired daemon, then reload it. See [release changes](CHANGELOG.md).
+
 ## Large videos, fast response
 
 **148 MB video · ~61 ms to first frame · ~171 ms to seek to minute 5**
@@ -58,11 +64,11 @@ The browser fetches the video over HTTP, and the hosted relay `relay.paseo.sh` o
 | **Your own HTTPS entry** (Tailscale Funnel, Cloudflare Tunnel, any reverse proxy to `127.0.0.1:9780`) | that tool | `{"publicBaseUrl": "https://videos.example.com"}` |
 | **Self-hosted Paseo relay** (recommended for remote use) | run `gateway/install.sh` once on the relay VPS | `{"gateway": {}}`, or `{"gateway": {"proxy": "relay"}}` when port 22 is blocked |
 
-With the gateway, the address comes from your Paseo relay setting and server ID. Adding a machine means signing its key with `node gateway/sign.mjs <ca-key> "<key from plugin logs>"`; the VPS is not touched again. Only `.mp4` and `.mp3` files can be served, every link is a short-lived one-time grant, and `allowedRoots` (default: your home directory) narrows which directories qualify.
+With the gateway, the address comes from your Paseo relay setting and server ID. Adding a machine means signing its key with `node gateway/sign.mjs <ca-key> "<key from plugin logs>"`; the VPS is not touched again. MP4 video and MP3, WAV, M4A, AAC, FLAC, OGG and OPUS audio files can be served, every link is a short-lived one-time grant, and `allowedRoots` (default: your home directory) narrows which directories qualify.
 
 All options, the Nginx snippet, the gateway and Windows notes are in the [English deployment guide](docs/deployment.en.md) / [中文部署说明](docs/deployment.md).
 
-Open an MP4 or MP3 in Paseo, select **Streaming Video**, then press **Play in browser**. No manual “generate link” step. **Copy playback link** is equally prominent.
+Open a supported media file in Paseo, select **Streaming Media**, then press **Play in browser**. No manual “generate link” step. **Copy playback link** is equally prominent.
 
 ## English and Chinese
 
@@ -108,3 +114,9 @@ Run `npm run check` before reloading after editing the player or translations. T
 [Research](docs/research.md) · [Architecture](docs/adr/0001-progressive-mp4.md) · [Interface design](docs/design.md) · [Further acceptance targets](docs/acceptance.md)
 
 Community plugin; not an official Paseo component.
+
+## Audio preview
+
+Supports MP3, PCM WAV (including 16-bit PCM and float32), AAC (M4A/ADTS), FLAC, Vorbis/Opus OGG and OPUS. Audio uses native browser controls for play, pause, volume and seeking, with authenticated HTTP Range reads from the original file. Embedded MP3/M4A cover art is allowed. Unsupported codecs are rejected; no automatic transcoding is performed.
+
+AAC/M4A playback requires browser AAC support. The local test Chromium lacks that decoder; browser playback and seeking were verified for MP3, PCM WAV, FLAC, OGG and OPUS.

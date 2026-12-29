@@ -61,14 +61,14 @@ test("Paseo SDK resolves panel labels and reacts to app language changes", async
   try {
     const definition = defineTranslations({ resources: messages }),
       title = definition.message("panelTitle");
-    assert.equal(runtime.resolve(title), "Streaming Video");
+    assert.equal(runtime.resolve(title), "Streaming Media");
     locale = "zh-CN";
     notify();
-    assert.equal(runtime.resolve(title), "流式视频");
+    assert.equal(runtime.resolve(title), "流式媒体");
     assert.equal(runtime.t(definition, "open"), "在浏览器播放");
     locale = "fr-FR";
     notify();
-    assert.equal(runtime.resolve(title), "Streaming Video");
+    assert.equal(runtime.resolve(title), "Streaming Media");
   } finally {
     runtime.dispose();
   }

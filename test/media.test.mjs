@@ -183,9 +183,26 @@ test("mp3 plays in the browser session as audio/mpeg", async (t) => {
   assert.equal(media.status, 206);
   assert.equal(media.headers.get("content-type"), "audio/mpeg");
   assert.equal((await media.arrayBuffer()).byteLength, 3);
-  const wav = path.join(dir, "nope.wav");
+  assert.match(session.headers.get("set-cookie"), /SameSite=Strict/);
+  service.config.publicBaseUrl = "https://media.example";
+  const embed = new URL((await service.prepare(file)).url);
+  const payload = {
+    id: embed.pathname.split("/").pop(),
+    grant: new URLSearchParams(embed.hash.slice(1)).get("grant"),
+    inline: true,
+  };
+  const authorize = () => fetch(base + "/video/session", {
+    method: "POST",
+    headers: { Origin: embed.origin, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const embedded = await authorize();
+  assert.equal(embedded.status, 200);
+  assert.match(embedded.headers.get("set-cookie"), /HttpOnly; SameSite=None; Partitioned;.*Secure/);
+  assert.equal((await authorize()).status, 403);
+  const wav = path.join(dir, "nope.txt");
   await fs.writeFile(wav, "not-audio");
-  await assert.rejects(service.prepare(wav), /MP3/);
+  await assert.rejects(service.prepare(wav), /Supported files/);
 });
 test("cancelled transfer closes file stream without reading whole file", async (t) => {
   const { default: http } = await import("node:http");
@@ -243,4 +260,50 @@ test('diagnostics preserve wall clock and require the asset session',async t=>{
  assert.equal((await fetch(endpoint,{method:'POST',body:'{}'})).status,403);
  const res=await fetch(endpoint,{method:'POST',headers:{cookie:'paseo_video_test=session'},body:JSON.stringify({time:4.5,kind:'waiting',bufferedAhead:0,readyState:2,grant:'never-log-this',path:'/never-log-this'})});assert.equal(res.status,204);
  await new Promise(r=>setTimeout(r,30));const content=await fs.readFile(log,'utf8'),row=content.split('\n').filter(Boolean).map(JSON.parse).find(r=>r.event==='player');assert.ok(Number.isFinite(Date.parse(row.time)));assert.equal(row.position,4.5);assert.equal(row.bufferedAhead,0);assert.ok(!content.includes('never-log-this'));assert.ok(!content.includes('paseo_video_test=session'));
+});
+
+
+test("audio formats preserve bytes, MIME and authenticated seeking", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "stream-audio-"));
+  const service = new MediaService({ allowedRoots: [dir], cacheDir: path.join(dir, "cache"), port: 0 });
+  await service.start();
+  t.after(async () => { service.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const base = service.localBaseUrl;
+  for (const [name, codec, type] of [
+    ["pcm.WAV", "pcm_s16le", "audio/wav"],
+    ["float.wav", "pcm_f32le", "audio/wav"],
+    ["tone.mp3", "libmp3lame", "audio/mpeg"],
+    ["tone.m4a", "aac", "audio/mp4"],
+    ["tone.aac", "aac", "audio/aac"],
+    ["tone.flac", "flac", "audio/flac"],
+    ["tone.ogg", "libvorbis", "audio/ogg"],
+    ["tone.opus", "libopus", "audio/ogg"],
+  ]) await t.test(name, async () => {
+    const file = path.join(dir, name);
+    await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", codec, file]);
+    const info = await service.prepare(file), url = new URL(info.url);
+    const id = url.pathname.split("/").pop(), grant = new URLSearchParams(url.hash.slice(1)).get("grant");
+    assert.ok(info.duration >= 2);
+    assert.equal(service.assets.get(id).file, file);
+    assert.equal((await fetch(`${base}/video/assets/${id}`)).status, 403);
+    const session = await fetch(`${base}/video/session`, { method: "POST", body: JSON.stringify({ id, grant }) });
+    assert.equal(session.status, 200);
+    assert.equal((await session.json()).kind, "audio");
+    const cookie = session.headers.get("set-cookie").split(";")[0];
+    const bytes = await fs.readFile(file);
+    const part = await fetch(`${base}/video/assets/${id}`, { headers: { cookie, Range: "bytes=10-29" } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-type"), type);
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(10, 30));
+    const tail = await fetch(`${base}/video/assets/${id}`, { method: "HEAD", headers: { cookie, Range: "bytes=-12" } });
+    assert.equal(tail.status, 206);
+    assert.equal(tail.headers.get("content-length"), "12");
+  });
+  const covered = path.join(dir, "covered.mp3");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=32x32", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-map", "1:a", "-map", "0:v", "-c:a", "libmp3lame", "-c:v", "mjpeg", "-frames:v", "1", "-disposition:v", "attached_pic", covered]);
+  const coveredInfo = await service.prepare(covered);
+  assert.equal(service.assets.get(new URL(coveredInfo.url).pathname.split("/").pop()).kind, "audio");
+  const renamed = path.join(dir, "renamed.mp3");
+  await fs.copyFile(path.join(dir, "pcm.WAV"), renamed);
+  await assert.rejects(service.prepare(renamed), /PCM WAV/);
 });

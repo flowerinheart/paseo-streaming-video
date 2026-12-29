@@ -1,6 +1,6 @@
 {
   "id": "streaming-video",
-  "name": "Streaming Video",
+  "name": "Streaming Media",
   "requirements": {
     "paseo": ">=0.14.0-beta.2"
   }

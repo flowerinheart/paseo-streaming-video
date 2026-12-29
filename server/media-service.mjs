@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 import { languageFor, translate } from "../shared/i18n.mjs";
 import { HTML, JS } from "./player-assets.mjs";
+import { mediaFormats } from "../shared/media-formats.mjs";
 const run = promisify(execFile),
   token = () => crypto.randomBytes(24).toString("base64url");
 const identity = (s) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
@@ -189,7 +190,8 @@ export class MediaService {
     )
       throw new MediaError("outsideRoots");
     const ext = path.extname(file).toLowerCase();
-    if (ext !== ".mp4" && ext !== ".mp3") throw new MediaError("mp4Only");
+    const format = mediaFormats[ext];
+    if (!format) throw new MediaError("mp4Only");
     const source = await fs.stat(file, { bigint: true });
     if (!source.isFile()) throw new MediaError("regularFile");
     const snapshot = identity(source);
@@ -204,15 +206,15 @@ export class MediaService {
         { maxBuffer: 1024 * 1024, timeout: 30000 },
       );
       const meta = JSON.parse(stdout),
-        kind = ext === ".mp3" ? "audio" : "video";
+        kind = format.kind;
       let v = null,
         served = file;
       if (kind === "audio") {
         const tracks = meta.streams.filter((s) => s.codec_type === "audio");
         if (
           tracks.length !== 1 ||
-          tracks[0].codec_name !== "mp3" ||
-          meta.streams.some((s) => s.codec_type === "video")
+          !format.codecs.includes(tracks[0].codec_name) ||
+          meta.streams.some((s) => s.codec_type === "video" && !s.disposition?.attached_pic)
         )
           throw new MediaError("unsupportedCodec");
       } else {
@@ -284,7 +286,7 @@ export class MediaService {
         name: path.basename(file),
         duration: Number(meta.format.duration),
         kind,
-        contentType: kind === "audio" ? "audio/mpeg" : "video/mp4",
+        contentType: format.contentType,
         etag: `"${token()}"`,
       };
       this.assets.set(a.id, a);
@@ -297,7 +299,7 @@ export class MediaService {
         width: v?.width,
         height: v?.height,
         fps: v?.avg_frame_rate,
-        codec: v?.codec_name || "mp3",
+        codec: v?.codec_name || meta.streams.find((s) => s.codec_type === "audio")?.codec_name,
         profile: v?.profile,
         kind,
       });
@@ -342,7 +344,7 @@ export class MediaService {
       s.setHeader("Content-Type", "text/html; charset=utf-8");
       s.setHeader(
         "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src 'self'; connect-src 'self'; base-uri 'none'",
       );
       s.end(HTML);
       return;
@@ -394,9 +396,11 @@ export class MediaService {
       });
       // No Path: the browser scopes it to this request's directory, which
       // includes any reverse-proxy prefix the origin cannot see.
+      const secure = (q.headers.origin || this.baseUrl()).startsWith("https:");
+      const policy = data.inline === true && secure ? "None; Partitioned" : "Strict";
       s.setHeader(
         "Set-Cookie",
-        `paseo_video_${a.id}=${key}; HttpOnly; SameSite=Strict; Max-Age=3600${(q.headers.origin || this.baseUrl()).startsWith("https:") ? "; Secure" : ""}`,
+        `paseo_video_${a.id}=${key}; HttpOnly; SameSite=${policy}; Max-Age=3600${secure ? "; Secure" : ""}`,
       );
       this.json(s, 200, {
         name: a.name,

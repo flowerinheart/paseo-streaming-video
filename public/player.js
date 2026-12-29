@@ -25,6 +25,8 @@ function renderLanguage() {
   );
 }
 function setStatus(key) {
+  document.getElementById("status").classList.toggle("error",
+    !["checking","ready","playing","paused","ended","buffering","seeked"].includes(key));
   statusKey = key;
   renderLanguage();
 }
@@ -37,42 +39,36 @@ languageSelect.addEventListener("change", () => {
 });
 renderLanguage();
 const video = document.getElementById("video"),
-  status = document.getElementById("status");
+  audio = document.getElementById("audio");
+let media = video;
 window.playbackMetrics = { opened: performance.now(), stalls: 0, seeks: [] };
 const metrics = window.playbackMetrics;
-video.addEventListener("playing", () => {
-  setStatus("playing");
-  if (!metrics.firstFrame && video.requestVideoFrameCallback)
-    video.requestVideoFrameCallback(() => {
-      metrics.firstFrame = performance.now();
-    });
-});
-video.addEventListener("pause", () =>
-  setStatus(video.ended ? "ended" : "paused"),
-);
-video.addEventListener("ended", () => setStatus("ended"));
-video.addEventListener("play", () => {
-  metrics.firstPlay ??= performance.now();
-});
-video.addEventListener("waiting", () => {
-  metrics.stalls++;
-  setStatus("buffering");
-});
-video.addEventListener("seeking", () => {
-  metrics.seekStart = performance.now();
-});
-video.addEventListener("seeked", () => {
-  metrics.seeks.push({
-    time: video.currentTime,
-    ms: performance.now() - metrics.seekStart,
+for (const target of [video, audio]) {
+  target.addEventListener("playing", () => {
+    setStatus("playing");
+    if (!metrics.firstFrame && target === video && video.requestVideoFrameCallback)
+      video.requestVideoFrameCallback(() => {
+        metrics.firstFrame = performance.now();
+      });
   });
-  setStatus("seeked");
-});
-video.addEventListener("error", () => {
-  setStatus("videoFailed");
-});
+  target.addEventListener("pause", () => setStatus(target.ended ? "ended" : "paused"));
+  target.addEventListener("ended", () => setStatus("ended"));
+  target.addEventListener("play", () => { metrics.firstPlay ??= performance.now(); });
+  target.addEventListener("waiting", () => { metrics.stalls++; setStatus("buffering"); });
+  target.addEventListener("seeking", () => { metrics.seekStart = performance.now(); });
+  target.addEventListener("seeked", () => {
+    metrics.seeks.push({ time: target.currentTime, ms: performance.now() - metrics.seekStart });
+    setStatus("seeked");
+  });
+  target.addEventListener("error", () => setStatus("videoFailed"));
+}
 (async () => {
   const grant = new URLSearchParams(location.hash.slice(1)).get("grant");
+  const inline = new URLSearchParams(location.hash.slice(1)).get("inline") === "1";
+  if (inline) {
+    document.body.className = "inline";
+    video.setAttribute("controlslist", "nofullscreen");
+  }
   history.replaceState(null, "", location.pathname);
   try {
     // Relative URLs keep a reverse-proxy path prefix (e.g. /host-a/video/...).
@@ -81,7 +77,7 @@ video.addEventListener("error", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: location.pathname.split("/").pop(),
-        grant,
+        grant, inline,
         language,
       }),
     });
@@ -91,21 +87,13 @@ video.addEventListener("error", () => {
       return;
     }
     fileName = data.name;
-    const target =
-      data.kind === "audio" ? document.getElementById("audio") : video;
-    if (target !== video) {
-      video.hidden = true;
-      target.hidden = false;
-      target.addEventListener("playing", () => setStatus("playing"));
-      target.addEventListener("pause", () =>
-        setStatus(target.ended ? "ended" : "paused"),
-      );
-      target.addEventListener("ended", () => setStatus("ended"));
-      target.addEventListener("error", () => setStatus("videoFailed"));
-    }
-    target.src = data.media;
+    media = data.kind === "audio" ? audio : video;
+    video.hidden = media !== video;
+    audio.hidden = media !== audio;
+    media.src = data.media;
     metrics.authorized = performance.now();
     setStatus("ready");
+    if (inline) media.play().catch(() => {});
   } catch (e) {
     setStatus("serviceError");
   }
@@ -119,21 +107,21 @@ function reportPlayback(kind) {
   if (!diagnosticMedia || performance.now() - lastDiagnostic < 600) return;
   lastDiagnostic = performance.now();
   let bufferedAhead = 0;
-  for (let i = 0; i < video.buffered.length; i++) {
+  for (let i = 0; i < media.buffered.length; i++) {
     if (
-      video.buffered.start(i) <= video.currentTime &&
-      video.buffered.end(i) >= video.currentTime
+      media.buffered.start(i) <= media.currentTime &&
+      media.buffered.end(i) >= media.currentTime
     )
-      bufferedAhead = video.buffered.end(i) - video.currentTime;
+      bufferedAhead = media.buffered.end(i) - media.currentTime;
   }
-  const quality = video.getVideoPlaybackQuality?.();
+  const quality = media.getVideoPlaybackQuality?.();
   const body = {
     kind,
-    time: video.currentTime,
-    duration: video.duration,
+    time: media.currentTime,
+    duration: media.duration,
     bufferedAhead,
-    readyState: video.readyState,
-    networkState: video.networkState,
+    readyState: media.readyState,
+    networkState: media.networkState,
     stalls: metrics.stalls,
     droppedFrames: quality?.droppedVideoFrames || 0,
     totalFrames: quality?.totalVideoFrames || 0,
@@ -143,7 +131,7 @@ function reportPlayback(kind) {
         ? metrics.firstFrame - metrics.firstPlay
         : undefined,
     visibility: document.visibilityState,
-    error: video.error ? `${video.error.code}: ${video.error.message}` : "",
+    error: media.error ? `${media.error.code}: ${media.error.message}` : "",
     browser: navigator.userAgent,
     networkEstimateMbps: navigator.connection?.downlink,
     rtt: navigator.connection?.rtt,
@@ -155,23 +143,18 @@ function reportPlayback(kind) {
     keepalive: true,
   }).catch(() => {});
 }
-video.addEventListener("loadedmetadata", () => {
-  diagnosticMedia = video.currentSrc || video.src;
-  reportPlayback("metadata");
-  clearInterval(diagnosticTimer);
-  diagnosticTimer = setInterval(() => {
-    if (!video.paused && !video.ended) reportPlayback("sample");
-  }, 5000);
-});
-for (const event of [
-  "playing",
-  "waiting",
-  "stalled",
-  "pause",
-  "seeked",
-  "error",
-])
-  video.addEventListener(event, () => reportPlayback(event));
+for (const target of [video, audio]) {
+  target.addEventListener("loadedmetadata", () => {
+    diagnosticMedia = target.currentSrc || target.src;
+    reportPlayback("metadata");
+    clearInterval(diagnosticTimer);
+    diagnosticTimer = setInterval(() => {
+      if (!media.paused && !media.ended) reportPlayback("sample");
+    }, 5000);
+  });
+  for (const event of ["playing", "waiting", "stalled", "pause", "seeked", "error"])
+    target.addEventListener(event, () => reportPlayback(event));
+}
 window.addEventListener("pagehide", () => {
   reportPlayback("pagehide");
   clearInterval(diagnosticTimer);

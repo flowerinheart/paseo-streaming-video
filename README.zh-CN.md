@@ -4,6 +4,12 @@
 
 [English](README.md) · [安装](#安装) · [原理](#原理) · [实测记录](docs/verification.md)
 
+## 聊天内联播放（0.2.0）
+
+桌面/Web 端会在包含本地或工作区相对媒体路径的助手回复下显示播放卡片，兼容 Better Paseo。点击 **原地播放**，视频右上角的 **全屏** 按钮可进入全屏。切换全屏保留播放会话，并保持源视频比例。原生手机客户端通过浏览器播放。
+
+插件安装在工作区所属的 daemon 上。多主机配对时，需要逐台更新并重载插件。详见[版本变更](CHANGELOG.md)。
+
 ## 大视频，快速响应
 
 **148 MB 视频 · 约 61 ms 首帧 · 跳到第 5 分钟约 171 ms 恢复画面**
@@ -58,11 +64,11 @@ Paseo 需开启插件（`~/.paseo/config.json` 中 `"pluginsEnabled": true`）�
 | **自有 HTTPS 入口**（Tailscale Funnel、Cloudflare Tunnel 或任意反向代理到 `127.0.0.1:9780`） | 对应工具 | `{"publicBaseUrl": "https://videos.example.com"}` |
 | **自建 Paseo 中继**（远程使用推荐） | 在中继 VPS 上运行一次 `gateway/install.sh` | `{"gateway": {}}`；22 端口不通时用 `{"gateway": {"proxy": "relay"}}` |
 
-使用网关时，地址由 Paseo 中继设置和服务器 ID 自动得出。新增电脑只需用 `node gateway/sign.mjs <CA 私钥> "<插件日志中的公钥>"` 签发证书，无需再改动 VPS。插件只会提供 `.mp4` 和 `.mp3` 文件，每个链接都是短时有效的一次性授权；`allowedRoots`（默认为用户主目录）可进一步限定可播放的目录。
+使用网关时，地址由 Paseo 中继设置和服务器 ID 自动得出。新增电脑只需用 `node gateway/sign.mjs <CA 私钥> "<插件日志中的公钥>"` 签发证书，无需再改动 VPS。插件支持 `.mp4` 视频，以及 `.mp3`、`.wav`、`.m4a`、`.aac`、`.flac`、`.ogg`、`.opus` 音频文件，每个链接都是短时有效的一次性授权；`allowedRoots`（默认为用户主目录）可进一步限定可播放的目录。
 
 全部配置项、Nginx 片段、网关和 Windows 说明见 [中文部署说明](docs/deployment.md) / [English deployment](docs/deployment.en.md)。
 
-在 Paseo 打开 MP4 或 MP3，选择 **流式视频 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
+在 Paseo 打开上述音视频文件，选择 **流式媒体 → 在浏览器播放**。无需额外点击“生成链接”，“复制播放链接”同样是显眼的绿色按钮。
 
 ## 中文与英文
 
@@ -108,3 +114,9 @@ paseo plugin reload streaming-video --json
 [调研](docs/research.md) · [架构决策](docs/adr/0001-progressive-mp4.md) · [接口设计](docs/design.md) · [后续验收目标](docs/acceptance.md)
 
 社区插件，非 Paseo 官方组件。
+
+## 音频预览
+
+支持 MP3、PCM WAV（包括 16-bit PCM 和 float32）、AAC（M4A/ADTS）、FLAC、Vorbis/Opus OGG 和 OPUS。音频使用浏览器原生 audio 控件，支持播放、暂停、音量和拖动进度；HTTP Range 按需读取原文件，不重新编码。MP3/M4A 的内嵌封面图片不会被当作视频轨道拦截。浏览器不支持的编码会明确报错，不做自动转码。
+
+AAC/M4A 播放需要浏览器具备 AAC 解码支持；当前自动化测试用的 Chromium 不具备该解码器，已实测通过的是 MP3、PCM WAV、FLAC、OGG 和 OPUS。
